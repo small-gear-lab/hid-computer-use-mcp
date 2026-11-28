@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/capture-windows", "crates/core", "crates/capture-command"]
+members = ["crates/capture-windows", "crates/core", "crates/capture-command", "crates/mcp-server"]
 
 [workspace.package]
 edition = "2021"
