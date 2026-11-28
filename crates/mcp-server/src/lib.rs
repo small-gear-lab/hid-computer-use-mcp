@@ -19,6 +19,7 @@ use rmcp::{
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+pub mod config;
 mod no_input;
 mod resize;
 

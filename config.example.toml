@@ -1,0 +1,37 @@
+# Example configuration for hid-computer-use-mcp.
+#
+# Copy it to ~/.config/hid-computer-use-mcp/config.toml (or pass --config), and pick a
+# profile with --profile or HID_COMPUTER_USE_PROFILE. One profile per machine setup is
+# the intended use.
+
+default_profile = "windows-from-wsl"
+
+# Control the Windows machine this WSL2 session runs on, through the helper programs
+# (capture.exe, input.exe) via WSL2 interop.
+[profiles.windows-from-wsl]
+# Longest side of the screenshots returned to the model, in pixels (never enlarged).
+max_long_edge = 1568
+
+[profiles.windows-from-wsl.capture]
+backend = "command"
+# `{monitor}` is replaced by the monitor index.
+command = ["/mnt/c/tools/capture.exe", "--monitor", "{monitor}"]
+# Prints the monitors as JSON. Without it a single monitor is assumed.
+list_command = ["/mnt/c/tools/capture.exe", "--list"]
+timeout_secs = 10
+
+[profiles.windows-from-wsl.input]
+backend = "sendinput"
+command = ["/mnt/c/tools/input.exe"]
+timeout_secs = 10
+
+# Look only: screenshots work, every input operation is refused.
+[profiles.look-only]
+
+[profiles.look-only.capture]
+backend = "command"
+command = ["/mnt/c/tools/capture.exe", "--monitor", "{monitor}"]
+list_command = ["/mnt/c/tools/capture.exe", "--list"]
+
+[profiles.look-only.input]
+backend = "none"

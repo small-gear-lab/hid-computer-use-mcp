@@ -11,11 +11,14 @@ path = "src/main.rs"
 
 [dependencies]
 computer-use-core = { path = "../core" }
-capture-command = { path = "../capture-command" }
 rmcp = { version = "3.12.0", features = ["transport-io"] }
 schemars = "1.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+toml = "1"
+clap = { version = "4", features = ["derive", "env"] }
+capture-command = { path = "../capture-command" }
+input-command = { path = "../input-command" }
 base64 = "0.23"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std"] }

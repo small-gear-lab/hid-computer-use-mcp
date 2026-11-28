@@ -1,0 +1,173 @@
+//! The TOML configuration: profiles, each choosing a capture and an input backend.
+//!
+//! Unknown keys are errors, so a typo cannot silently fall back to a default. Errors are
+//! plain messages meant to be shown to the person who wrote the file.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use capture_command::CommandCapture;
+use input_command::CommandInput;
+use serde::Deserialize;
+
+use crate::{ComputerUse, NoInput, DEFAULT_MAX_LONG_EDGE};
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// Profile used when none is chosen explicitly.
+    pub default_profile: Option<String>,
+    #[serde(default)]
+    pub profiles: BTreeMap<String, Profile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    /// Longest side of returned screenshots, in pixels.
+    pub max_long_edge: Option<u32>,
+    pub capture: CaptureConfig,
+    pub input: InputConfig,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "backend", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CaptureConfig {
+    /// Run a command that writes a PNG to stdout.
+    Command {
+        /// `{monitor}` is replaced by the monitor index.
+        command: Vec<String>,
+        /// Prints the monitors as JSON; without it a single monitor is assumed.
+        list_command: Option<Vec<String>>,
+        timeout_secs: Option<f64>,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "backend", rename_all = "snake_case", deny_unknown_fields)]
+pub enum InputConfig {
+    /// No input: every input operation is refused.
+    None,
+    /// `input.exe` (Windows `SendInput`) run once per operation.
+    Sendinput {
+        command: Vec<String>,
+        timeout_secs: Option<f64>,
+    },
+}
+
+impl Config {
+    pub fn parse(text: &str) -> Result<Config, String> {
+        toml::from_str(text).map_err(|e| e.to_string())
+    }
+
+    pub fn load(path: &Path) -> Result<Config, String> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        Self::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// The explicitly named profile, else `default_profile`, else the only profile.
+    pub fn profile(&self, name: Option<&str>) -> Result<(&str, &Profile), String> {
+        let available = || {
+            let names: Vec<&str> = self.profiles.keys().map(String::as_str).collect();
+            if names.is_empty() {
+                "the configuration defines no profiles".to_string()
+            } else {
+                format!("available profiles: {}", names.join(", "))
+            }
+        };
+        let name = match (name, &self.default_profile, self.profiles.len()) {
+            (Some(n), _, _) => n,
+            (None, Some(n), _) => n.as_str(),
+            (None, None, 1) => self.profiles.keys().next().expect("one profile"),
+            (None, None, _) => {
+                return Err(format!(
+                    "no profile chosen: pass --profile or set default_profile ({})",
+                    available()
+                ))
+            }
+        };
+        self.profiles
+            .get_key_value(name)
+            .map(|(k, v)| (k.as_str(), v))
+            .ok_or_else(|| format!("unknown profile {name:?} ({})", available()))
+    }
+}
+
+fn timeout(secs: Option<f64>, what: &str) -> Result<Option<Duration>, String> {
+    match secs {
+        None => Ok(None),
+        Some(s) if s.is_finite() && s > 0.0 => Ok(Some(Duration::from_secs_f64(s))),
+        Some(s) => Err(format!("{what}: timeout_secs must be positive, got {s}")),
+    }
+}
+
+fn non_empty(command: &[String], what: &str) -> Result<(), String> {
+    if command.first().is_none_or(|program| program.is_empty()) {
+        return Err(format!("{what}: command must name a program"));
+    }
+    Ok(())
+}
+
+impl Profile {
+    /// Builds the server with this profile's backends.
+    pub fn build(&self) -> Result<ComputerUse, String> {
+        let capture = match &self.capture {
+            CaptureConfig::Command {
+                command,
+                list_command,
+                timeout_secs: t,
+            } => {
+                non_empty(command, "capture")?;
+                let mut capture = CommandCapture::new(command.clone());
+                if let Some(list) = list_command {
+                    non_empty(list, "capture list_command")?;
+                    capture = capture.list_command(list.clone());
+                }
+                if let Some(t) = timeout(*t, "capture")? {
+                    capture = capture.timeout(t);
+                }
+                Arc::new(capture) as Arc<dyn computer_use_core::CaptureBackend>
+            }
+        };
+        let input: Arc<dyn computer_use_core::InputBackend> = match &self.input {
+            InputConfig::None => Arc::new(NoInput),
+            InputConfig::Sendinput {
+                command,
+                timeout_secs: t,
+            } => {
+                non_empty(command, "input")?;
+                let mut input = CommandInput::sendinput(command.clone());
+                if let Some(t) = timeout(*t, "input")? {
+                    input = input.timeout(t);
+                }
+                Arc::new(input)
+            }
+        };
+        let max_long_edge = self.max_long_edge.unwrap_or(DEFAULT_MAX_LONG_EDGE);
+        if max_long_edge == 0 {
+            return Err("max_long_edge must be at least 1".into());
+        }
+        Ok(ComputerUse::new(capture, input).with_max_long_edge(max_long_edge))
+    }
+}
+
+/// `$XDG_CONFIG_HOME` or `~/.config` (`%APPDATA%` on Windows), then
+/// `hid-computer-use-mcp/config.toml`. The environment is passed in so it can be tested.
+pub fn default_config_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let base = env("XDG_CONFIG_HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env("HOME")
+                .filter(|s| !s.is_empty())
+                .map(|h| PathBuf::from(h).join(".config"))
+        })
+        .or_else(|| env("APPDATA").filter(|s| !s.is_empty()).map(PathBuf::from))?;
+    Some(base.join("hid-computer-use-mcp").join("config.toml"))
+}
+
+#[cfg(test)]
+mod tests;
