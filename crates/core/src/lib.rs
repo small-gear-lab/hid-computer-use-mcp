@@ -1,4 +1,5 @@
-//! Geometry and coordinate conversion shared by capture and HID backends.
+//! Backend traits, geometry and coordinate conversion shared by capture and
+//! input backends.
 //!
 //! Coordinate spaces, from the model's point of view down to the wire:
 //!
@@ -7,11 +8,18 @@
 //! 3. **hid**: absolute HID logical units, `0..=HID_MAX`
 //!
 //! Only the integer sizes in [`ScreenshotMeta`] are authoritative. Every
-//! conversion goes through the two functions below, so the rounding rule is
-//! defined in exactly one place: **pixel centre, then floor**.
+//! conversion goes through [`image_to_desktop`] and [`desktop_to_hid`], so the
+//! rounding rule is defined in exactly one place: **pixel centre, then floor**.
 
+pub mod capture;
+pub mod error;
 pub mod geometry;
+pub mod input;
+pub mod mock;
+pub mod monitor;
 
-pub use geometry::{
-    desktop_to_hid, image_to_desktop, Point, Rect, ScreenshotMeta, Size, HID_MAX,
-};
+pub use capture::{Capture, CaptureBackend};
+pub use error::{Error, Result};
+pub use geometry::{desktop_to_hid, image_to_desktop, Point, Rect, ScreenshotMeta, Size, HID_MAX};
+pub use input::{Capabilities, HidSpace, InputBackend, MonitorReach, MouseButton, PointerKind};
+pub use monitor::{bounding_rect, Monitor};
