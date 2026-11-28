@@ -101,7 +101,9 @@ fn run(args: Args) -> Result<(), String> {
         .map_err(|e| format!("encoding png: {e}"))?;
 
     match args.output {
-        Some(path) => std::fs::write(&path, &png).map_err(|e| format!("{}: {e}", path.display()))?,
+        Some(path) => {
+            std::fs::write(&path, &png).map_err(|e| format!("{}: {e}", path.display()))?
+        }
         None => std::io::stdout()
             .lock()
             .write_all(&png)

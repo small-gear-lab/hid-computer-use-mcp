@@ -75,19 +75,47 @@ mod tests {
     use super::*;
 
     // Monitor layout measured with capture.exe --list.
-    const PRIMARY: Rect = Rect { x: 0, y: 0, width: 1920, height: 1080 };
-    const UHD: Rect = Rect { x: 1920, y: -1513, width: 3840, height: 2160 };
-    const DESKTOP: Rect = Rect { x: 0, y: -1513, width: 5760, height: 2593 };
+    const PRIMARY: Rect = Rect {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    const UHD: Rect = Rect {
+        x: 1920,
+        y: -1513,
+        width: 3840,
+        height: 2160,
+    };
+    const DESKTOP: Rect = Rect {
+        x: 0,
+        y: -1513,
+        width: 5760,
+        height: 2593,
+    };
 
     fn meta(source: Rect, w: u32, h: u32) -> ScreenshotMeta {
-        ScreenshotMeta { monitor: 0, source, image: Size { width: w, height: h } }
+        ScreenshotMeta {
+            monitor: 0,
+            source,
+            image: Size {
+                width: w,
+                height: h,
+            },
+        }
     }
 
     #[test]
     fn identity_when_not_scaled() {
         let m = meta(PRIMARY, 1920, 1080);
-        assert_eq!(image_to_desktop(&m, Point { x: 0, y: 0 }), Point { x: 0, y: 0 });
-        assert_eq!(image_to_desktop(&m, Point { x: 1919, y: 1079 }), Point { x: 1919, y: 1079 });
+        assert_eq!(
+            image_to_desktop(&m, Point { x: 0, y: 0 }),
+            Point { x: 0, y: 0 }
+        );
+        assert_eq!(
+            image_to_desktop(&m, Point { x: 1919, y: 1079 }),
+            Point { x: 1919, y: 1079 }
+        );
     }
 
     #[test]

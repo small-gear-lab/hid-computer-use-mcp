@@ -16,7 +16,10 @@ pub struct Monitor {
 
 impl Monitor {
     pub fn size(&self) -> Size {
-        Size { width: self.rect.width, height: self.rect.height }
+        Size {
+            width: self.rect.width,
+            height: self.rect.height,
+        }
     }
 }
 
@@ -31,5 +34,10 @@ pub fn bounding_rect(monitors: &[Monitor]) -> Option<Rect> {
         x1 = x1.max(m.rect.x as i64 + m.rect.width as i64);
         y1 = y1.max(m.rect.y as i64 + m.rect.height as i64);
     }
-    Some(Rect { x: x0 as i32, y: y0 as i32, width: (x1 - x0) as u32, height: (y1 - y0) as u32 })
+    Some(Rect {
+        x: x0 as i32,
+        y: y0 as i32,
+        width: (x1 - x0) as u32,
+        height: (y1 - y0) as u32,
+    })
 }

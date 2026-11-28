@@ -15,14 +15,24 @@ pub fn sample_monitors() -> Vec<Monitor> {
         Monitor {
             index: 0,
             name: "mock-4k".into(),
-            rect: Rect { x: 1920, y: -1513, width: 3840, height: 2160 },
+            rect: Rect {
+                x: 1920,
+                y: -1513,
+                width: 3840,
+                height: 2160,
+            },
             scale_factor: 1.25,
             primary: false,
         },
         Monitor {
             index: 1,
             name: "mock-primary".into(),
-            rect: Rect { x: 0, y: 0, width: 1920, height: 1080 },
+            rect: Rect {
+                x: 0,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
             scale_factor: 1.0,
             primary: true,
         },
@@ -59,11 +69,22 @@ impl CaptureBackend for MockCapture {
             .ok_or(Error::MonitorNotFound(monitor))?;
         let size = m.size();
         let shade = (40 + 60 * (m.index as u32 % 3)) as u8;
-        let img = image::RgbaImage::from_pixel(size.width, size.height, image::Rgba([shade, shade, shade, 255]));
+        let img = image::RgbaImage::from_pixel(
+            size.width,
+            size.height,
+            image::Rgba([shade, shade, shade, 255]),
+        );
         let mut png = Vec::new();
         img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .map_err(|e| Error::Backend(e.to_string()))?;
-        Ok(Capture { monitor: m.clone(), png, size: Size { width: size.width, height: size.height } })
+        Ok(Capture {
+            monitor: m.clone(),
+            png,
+            size: Size {
+                width: size.width,
+                height: size.height,
+            },
+        })
     }
 }
 
@@ -85,7 +106,10 @@ pub struct MockInput {
 
 impl MockInput {
     pub fn new(capabilities: Capabilities) -> Self {
-        Self { capabilities, events: Mutex::new(Vec::new()) }
+        Self {
+            capabilities,
+            events: Mutex::new(Vec::new()),
+        }
     }
 
     /// Reaches every monitor, absolute pointer.
@@ -146,18 +170,35 @@ mod tests {
         let cap = MockCapture::default().capture(0).unwrap();
         let img = image::load_from_memory_with_format(&cap.png, image::ImageFormat::Png).unwrap();
         assert_eq!((img.width(), img.height()), (3840, 2160));
-        assert_eq!(cap.size, Size { width: 3840, height: 2160 });
+        assert_eq!(
+            cap.size,
+            Size {
+                width: 3840,
+                height: 2160
+            }
+        );
     }
 
     #[test]
     fn unknown_monitor_is_an_error() {
-        assert!(matches!(MockCapture::default().capture(9), Err(Error::MonitorNotFound(9))));
+        assert!(matches!(
+            MockCapture::default().capture(9),
+            Err(Error::MonitorNotFound(9))
+        ));
     }
 
     #[test]
     fn bounding_rect_covers_negative_origin() {
         let r = bounding_rect(&sample_monitors()).unwrap();
-        assert_eq!(r, Rect { x: 0, y: -1513, width: 5760, height: 2593 });
+        assert_eq!(
+            r,
+            Rect {
+                x: 0,
+                y: -1513,
+                width: 5760,
+                height: 2593
+            }
+        );
     }
 
     #[test]
@@ -172,9 +213,15 @@ mod tests {
     #[test]
     fn primary_only_backend_refuses_secondary_monitor() {
         let ms = sample_monitors();
-        let caps = Capabilities { monitors: MonitorReach::PrimaryOnly, ..MockInput::reaching_all().capabilities() };
+        let caps = Capabilities {
+            monitors: MonitorReach::PrimaryOnly,
+            ..MockInput::reaching_all().capabilities()
+        };
         assert!(caps.ensure_reach(&ms[1]).is_ok());
-        assert!(matches!(caps.ensure_reach(&ms[0]), Err(Error::Unreachable(0))));
+        assert!(matches!(
+            caps.ensure_reach(&ms[0]),
+            Err(Error::Unreachable(0))
+        ));
     }
 
     #[test]
@@ -182,14 +229,27 @@ mod tests {
         // image point -> desktop -> (backend records the desktop point)
         let ms = sample_monitors();
         let cap = MockCapture::default().capture(0).unwrap();
-        let meta = ScreenshotMeta { monitor: 0, source: ms[0].rect, image: Size { width: 1568, height: 882 } };
+        let meta = ScreenshotMeta {
+            monitor: 0,
+            source: ms[0].rect,
+            image: Size {
+                width: 1568,
+                height: 882,
+            },
+        };
         let backend = MockInput::reaching_all();
         backend.capabilities().ensure_reach(&cap.monitor).unwrap();
 
         let desktop = image_to_desktop(&meta, Point { x: 784, y: 441 });
         backend.mouse_move(desktop).unwrap();
         backend.mouse_click(MouseButton::Left, 1).unwrap();
-        assert_eq!(backend.events(), vec![InputEvent::Move(desktop), InputEvent::Click(MouseButton::Left, 1)]);
+        assert_eq!(
+            backend.events(),
+            vec![
+                InputEvent::Move(desktop),
+                InputEvent::Click(MouseButton::Left, 1)
+            ]
+        );
 
         // and what an absolute HID backend would send for it, in virtual-desktop space
         let space = HidSpace::VirtualDesktop.rect(&ms).unwrap();
