@@ -1,0 +1,15 @@
+[package]
+name = "capture-command"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "CaptureBackend that runs an external command and reads a PNG from its stdout"
+
+[dependencies]
+computer-use-core = { path = "../core" }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
