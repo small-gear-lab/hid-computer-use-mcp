@@ -1,10 +1,10 @@
 //! The MCP server. It only talks to the backend traits in `computer-use-core`, so
 //! any capture/input implementation (command, mock, future HID) can be plugged in.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use base64::Engine;
-use computer_use_core::{CaptureBackend, Error};
+use computer_use_core::{fit_long_edge, CaptureBackend, Error, ScreenshotMeta};
 use rmcp::{
     handler::server::wrapper::Parameters,
     model::{
@@ -15,10 +15,18 @@ use rmcp::{
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+mod resize;
+
 #[derive(Clone)]
 pub struct ComputerUse {
     capture: Arc<dyn CaptureBackend>,
+    max_long_edge: u32,
+    last_screenshot: Arc<Mutex<Option<ScreenshotMeta>>>,
 }
+
+/// Long edge, in pixels, that returned screenshots are downscaled to. Measured on a
+/// 4K monitor: about 1 MB as lossless PNG and well under a second end to end.
+pub const DEFAULT_MAX_LONG_EDGE: u32 = 1568;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ScreenshotParams {
@@ -50,7 +58,22 @@ async fn blocking<T: Send + 'static>(
 #[tool_router]
 impl ComputerUse {
     pub fn new(capture: Arc<dyn CaptureBackend>) -> Self {
-        Self { capture }
+        Self {
+            capture,
+            max_long_edge: DEFAULT_MAX_LONG_EDGE,
+            last_screenshot: Arc::default(),
+        }
+    }
+
+    /// Changes the longest side of returned screenshots (they are never enlarged).
+    pub fn with_max_long_edge(mut self, max_long_edge: u32) -> Self {
+        self.max_long_edge = max_long_edge;
+        self
+    }
+
+    /// Geometry of the most recent screenshot: what click coordinates refer to.
+    pub fn last_screenshot(&self) -> Option<ScreenshotMeta> {
+        *self.last_screenshot.lock().unwrap()
     }
 
     /// List the monitors: index, name, position and size in desktop pixels, scale factor, primary flag.
@@ -69,7 +92,8 @@ impl ComputerUse {
         Parameters(params): Parameters<ScreenshotParams>,
     ) -> Result<CallToolResult, ErrorData> {
         let capture = self.capture.clone();
-        let shot = blocking(move || {
+        let max_long_edge = self.max_long_edge;
+        let (png, meta) = blocking(move || {
             let index = match params.monitor {
                 Some(i) => i,
                 None => capture
@@ -78,18 +102,31 @@ impl ComputerUse {
                     .find(|m| m.primary)
                     .map_or(0, |m| m.index),
             };
-            capture.capture(index)
+            let shot = capture.capture(index)?;
+            let image = fit_long_edge(shot.size, max_long_edge);
+            let png = resize::resize_png(&shot.png, shot.size, image)?;
+            let meta = ScreenshotMeta {
+                monitor: shot.monitor.index,
+                source: shot.monitor.rect,
+                image,
+            };
+            Ok((png, meta))
         })
         .await?;
-        let meta = serde_json::json!({
-            "monitor": shot.monitor.index,
-            "source": shot.monitor.rect,
-            "image": shot.size,
+        *self.last_screenshot.lock().unwrap() = Some(meta);
+        let (scale_x, scale_y) = meta.derived_scale();
+        let meta_json = serde_json::json!({
+            "monitor": meta.monitor,
+            "source": meta.source,
+            "image": meta.image,
+            "derived": {"scale": {"x": scale_x, "y": scale_y}},
         });
-        let png = base64::engine::general_purpose::STANDARD.encode(&shot.png);
         Ok(CallToolResult::success(vec![
-            ContentBlock::image(png, "image/png"),
-            ContentBlock::text(meta.to_string()),
+            ContentBlock::image(
+                base64::engine::general_purpose::STANDARD.encode(png),
+                "image/png",
+            ),
+            ContentBlock::text(meta_json.to_string()),
         ]))
     }
 }

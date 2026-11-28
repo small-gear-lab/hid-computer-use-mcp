@@ -345,6 +345,7 @@ dependencies = [
  "base64",
  "capture-command",
  "computer-use-core",
+ "image",
  "rmcp",
  "schemars",
  "serde",
