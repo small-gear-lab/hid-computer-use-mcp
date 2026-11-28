@@ -38,6 +38,34 @@ pub struct ScreenshotMeta {
 ///
 /// Uses the pixel centre (`(2x+1) * source / (2 * image)`) and floors, so the
 /// result always lies inside `source`. Out-of-range input is clamped.
+impl ScreenshotMeta {
+    /// Image-per-source ratio for each axis. Informational only: the integer sizes
+    /// are what coordinate conversion uses, and the two axes can differ slightly
+    /// because the image size is rounded to whole pixels.
+    pub fn derived_scale(&self) -> (f64, f64) {
+        (
+            self.image.width as f64 / self.source.width.max(1) as f64,
+            self.image.height as f64 / self.source.height.max(1) as f64,
+        )
+    }
+}
+
+/// The size an image of `size` is returned at so that its long edge is at most
+/// `max_long_edge`. The aspect ratio is kept, the result is rounded to whole pixels,
+/// each side is at least 1, and an image is never enlarged.
+pub fn fit_long_edge(size: Size, max_long_edge: u32) -> Size {
+    let long = size.width.max(size.height);
+    if long <= max_long_edge.max(1) {
+        return size;
+    }
+    let max = max_long_edge.max(1) as u64;
+    let scale = |v: u32| (((v as u64 * max * 2 + long as u64) / (2 * long as u64)).max(1)) as u32;
+    Size {
+        width: scale(size.width),
+        height: scale(size.height),
+    }
+}
+
 pub fn image_to_desktop(meta: &ScreenshotMeta, p: Point) -> Point {
     Point {
         x: meta.source.x + axis(p.x, meta.image.width, meta.source.width) as i32,
@@ -103,6 +131,27 @@ mod tests {
                 height: h,
             },
         }
+    }
+
+    #[test]
+    fn fit_long_edge_keeps_aspect_ratio_and_never_enlarges() {
+        let s = |width, height| Size { width, height };
+        assert_eq!(fit_long_edge(s(3840, 2160), 1568), s(1568, 882));
+        assert_eq!(fit_long_edge(s(1920, 1080), 1568), s(1568, 882));
+        assert_eq!(fit_long_edge(s(1080, 1920), 1568), s(882, 1568));
+        assert_eq!(fit_long_edge(s(1280, 720), 1568), s(1280, 720));
+        assert_eq!(fit_long_edge(s(1568, 900), 1568), s(1568, 900));
+        // extreme aspect ratio: the short side never collapses to 0
+        assert_eq!(fit_long_edge(s(10000, 2), 100), s(100, 1));
+        assert_eq!(fit_long_edge(s(100, 100), 0), s(1, 1));
+    }
+
+    #[test]
+    fn derived_scale_is_per_axis() {
+        let m = meta(UHD, 1568, 882);
+        let (x, y) = m.derived_scale();
+        assert!((x - 0.408333).abs() < 1e-5, "{x}");
+        assert!((y - 0.408333).abs() < 1e-3, "{y}");
     }
 
     #[test]
