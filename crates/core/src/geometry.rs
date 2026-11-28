@@ -42,6 +42,14 @@ impl ScreenshotMeta {
     /// Image-per-source ratio for each axis. Informational only: the integer sizes
     /// are what coordinate conversion uses, and the two axes can differ slightly
     /// because the image size is rounded to whole pixels.
+    /// The physical size of the capture source.
+    pub fn source_size(&self) -> Size {
+        Size {
+            width: self.source.width,
+            height: self.source.height,
+        }
+    }
+
     pub fn derived_scale(&self) -> (f64, f64) {
         (
             self.image.width as f64 / self.source.width.max(1) as f64,
@@ -64,6 +72,37 @@ pub fn fit_long_edge(size: Size, max_long_edge: u32) -> Size {
         width: scale(size.width),
         height: scale(size.height),
     }
+}
+
+/// The part of the capture source covered by a rectangle of the returned image.
+///
+/// `region` is first clamped to the image; `None` if nothing is left. The result is in
+/// desktop pixels, rounded outwards to whole source pixels so that it never cuts into
+/// the requested area, and is at least 1x1. This is for `zoom`: edges map exactly
+/// (`e * source / image`), unlike points, which use the pixel centre.
+pub fn image_rect_to_source(meta: &ScreenshotMeta, region: Rect) -> Option<Rect> {
+    let (iw, ih) = (
+        meta.image.width.max(1) as i64,
+        meta.image.height.max(1) as i64,
+    );
+    let x0 = (region.x as i64).clamp(0, iw);
+    let y0 = (region.y as i64).clamp(0, ih);
+    let x1 = (region.x as i64 + region.width as i64).clamp(0, iw);
+    let y1 = (region.y as i64 + region.height as i64).clamp(0, ih);
+    if x1 <= x0 || y1 <= y0 {
+        return None;
+    }
+    let (sw, sh) = (meta.source.width as i64, meta.source.height as i64);
+    let floor = |v: i64, to: i64, from: i64| v * to / from;
+    let ceil = |v: i64, to: i64, from: i64| (v * to + from - 1) / from;
+    let (sx0, sx1) = (floor(x0, sw, iw), ceil(x1, sw, iw).min(sw));
+    let (sy0, sy1) = (floor(y0, sh, ih), ceil(y1, sh, ih).min(sh));
+    Some(Rect {
+        x: meta.source.x + sx0 as i32,
+        y: meta.source.y + sy0 as i32,
+        width: (sx1 - sx0).max(1) as u32,
+        height: (sy1 - sy0).max(1) as u32,
+    })
 }
 
 pub fn image_to_desktop(meta: &ScreenshotMeta, p: Point) -> Point {
@@ -180,6 +219,56 @@ mod tests {
             assert!(n >= last);
             last = n;
         }
+    }
+
+    #[test]
+    fn a_region_maps_to_the_source_pixels_it_covers() {
+        let m = meta(UHD, 1568, 882);
+        let r = |x, y, width, height| Rect {
+            x,
+            y,
+            width,
+            height,
+        };
+
+        // the whole image is the whole source
+        assert_eq!(image_rect_to_source(&m, r(0, 0, 1568, 882)), Some(UHD));
+        // a region in the middle: edges map exactly, rounded outwards
+        let got = image_rect_to_source(&m, r(100, 100, 200, 100)).unwrap();
+        assert_eq!(got.x, 1920 + 100 * 3840 / 1568);
+        assert_eq!(got.y, -1513 + 100 * 2160 / 882);
+        assert!(got.width as i64 >= 200 * 3840 / 1568);
+        assert!(got.height as i64 >= 100 * 2160 / 882);
+        // not larger than needed: within one source pixel of the exact size
+        assert!(got.width as i64 <= 200 * 3840 / 1568 + 2);
+
+        // clamped to the image, and always inside the source
+        let edge = image_rect_to_source(&m, r(1500, 800, 500, 500)).unwrap();
+        assert!(edge.x + edge.width as i32 <= UHD.x + UHD.width as i32);
+        assert!(edge.y + edge.height as i32 <= UHD.y + UHD.height as i32);
+        let negative = image_rect_to_source(&m, r(-50, -50, 100, 100)).unwrap();
+        assert_eq!((negative.x, negative.y), (UHD.x, UHD.y));
+
+        // nothing left after clamping
+        assert_eq!(image_rect_to_source(&m, r(2000, 0, 10, 10)), None);
+        assert_eq!(image_rect_to_source(&m, r(-100, 0, 50, 10)), None);
+        assert_eq!(image_rect_to_source(&m, r(0, 0, 0, 10)), None);
+    }
+
+    #[test]
+    fn a_tiny_region_is_at_least_one_source_pixel() {
+        let m = meta(UHD, 1568, 882);
+        let got = image_rect_to_source(
+            &m,
+            Rect {
+                x: 5,
+                y: 5,
+                width: 1,
+                height: 1,
+            },
+        )
+        .unwrap();
+        assert!(got.width >= 1 && got.height >= 1);
     }
 
     #[test]
