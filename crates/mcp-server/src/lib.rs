@@ -59,12 +59,39 @@ pub struct WaitParams {
     pub seconds: f64,
 }
 
+/// What to do after an action, so the model can see its effect without a separate call.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct After {
+    /// Wait this many milliseconds after the action (at most 10000), e.g. for a window to
+    /// open. Defaults to 0.
+    pub settle_ms: Option<u32>,
+    /// Also return a fresh screenshot of the same monitor, taken after `settle_ms`. Click
+    /// coordinates then refer to it. Defaults to false.
+    pub return_screenshot: Option<bool>,
+}
+
+/// The longest `settle_ms` accepted.
+pub const MAX_SETTLE_MS: u32 = 10_000;
+
+impl After {
+    fn validate(&self) -> Result<(), Error> {
+        match self.settle_ms {
+            Some(ms) if ms > MAX_SETTLE_MS => Err(Error::InvalidArgument(format!(
+                "settle_ms must be at most {MAX_SETTLE_MS}"
+            ))),
+            _ => Ok(()),
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MoveParams {
     /// Horizontal position in pixels of the latest screenshot.
     pub x: i32,
     /// Vertical position in pixels of the latest screenshot.
     pub y: i32,
+    #[serde(flatten)]
+    pub after: After,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
@@ -95,6 +122,8 @@ pub struct ClickParams {
     pub button: Option<Button>,
     /// 1 for a click, 2 for a double click, 3 for a triple click. Defaults to 1.
     pub count: Option<u8>,
+    #[serde(flatten)]
+    pub after: After,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -103,6 +132,8 @@ pub struct DragParams {
     pub from_y: i32,
     pub to_x: i32,
     pub to_y: i32,
+    #[serde(flatten)]
+    pub after: After,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -115,18 +146,24 @@ pub struct ScrollParams {
     pub dx: Option<i32>,
     /// Wheel steps; positive scrolls down.
     pub dy: Option<i32>,
+    #[serde(flatten)]
+    pub after: After,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct TypeTextParams {
     /// The text to type, as is.
     pub text: String,
+    #[serde(flatten)]
+    pub after: After,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct KeyParams {
     /// A key or combination such as `enter`, `ctrl+c`, `alt+f4`, `ctrl+shift+t`, `meta+d`.
     pub combo: String,
+    #[serde(flatten)]
+    pub after: After,
 }
 
 fn text(s: impl Into<String>) -> Vec<ContentBlock> {
@@ -223,6 +260,47 @@ impl ComputerUse {
         Ok(image_to_desktop(&meta, p))
     }
 
+    /// Captures a monitor (`None` = the primary one), downscales it, and makes it the latest
+    /// screenshot. Returns the image and metadata blocks.
+    fn grab(&self, monitor: Option<usize>) -> Result<Vec<ContentBlock>, Error> {
+        let index = match monitor {
+            Some(i) => i,
+            None => self
+                .capture
+                .monitors()?
+                .iter()
+                .find(|m| m.primary)
+                .map_or(0, |m| m.index),
+        };
+        let shot = self.capture.capture(index)?;
+        let image = fit_long_edge(shot.size, self.max_long_edge);
+        let png = resize::crop_and_resize_png(&shot.png, shot.size, None, image)?;
+        let meta = ScreenshotMeta {
+            monitor: shot.monitor.index,
+            source: shot.monitor.rect,
+            image,
+        };
+        *self.last_screenshot.lock().unwrap() = Some(meta);
+        Ok(picture(png, &meta))
+    }
+
+    /// Finishes an action: waits `settle_ms` and, if asked, appends a fresh screenshot of
+    /// the monitor the model was looking at.
+    fn report(
+        &self,
+        after: &After,
+        mut content: Vec<ContentBlock>,
+    ) -> Result<Vec<ContentBlock>, Error> {
+        if let Some(ms) = after.settle_ms.filter(|ms| *ms > 0) {
+            std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+        }
+        if after.return_screenshot == Some(true) {
+            let monitor = self.last_screenshot().map(|m| m.monitor);
+            content.extend(self.grab(monitor)?);
+        }
+        Ok(content)
+    }
+
     /// List the monitors: index, name, position and size in desktop pixels, scale factor, primary flag.
     #[tool(annotations(read_only_hint = true))]
     async fn list_monitors(&self) -> CallToolResult {
@@ -241,32 +319,8 @@ impl ComputerUse {
     /// coordinates refer to the pixels of the most recent screenshot.
     #[tool(annotations(read_only_hint = true))]
     async fn screenshot(&self, Parameters(params): Parameters<ScreenshotParams>) -> CallToolResult {
-        let capture = self.capture.clone();
-        let max_long_edge = self.max_long_edge;
-        let shot = blocking(move || {
-            let index = match params.monitor {
-                Some(i) => i,
-                None => capture
-                    .monitors()?
-                    .iter()
-                    .find(|m| m.primary)
-                    .map_or(0, |m| m.index),
-            };
-            let shot = capture.capture(index)?;
-            let image = fit_long_edge(shot.size, max_long_edge);
-            let png = resize::crop_and_resize_png(&shot.png, shot.size, None, image)?;
-            let meta = ScreenshotMeta {
-                monitor: shot.monitor.index,
-                source: shot.monitor.rect,
-                image,
-            };
-            Ok((png, meta))
-        })
-        .await;
-        finish(shot.map(|(png, meta)| {
-            *self.last_screenshot.lock().unwrap() = Some(meta);
-            picture(png, &meta)
-        }))
+        let this = self.clone();
+        finish(blocking(move || this.grab(params.monitor)).await)
     }
 
     /// Look closely at a region of the latest screenshot: it is captured again and cropped at
@@ -347,9 +401,13 @@ impl ComputerUse {
         let this = self.clone();
         finish(
             blocking(move || {
+                p.after.validate()?;
                 let to = this.locate(Point { x: p.x, y: p.y })?;
                 this.input.mouse_move(to)?;
-                Ok(text(format!("moved to desktop ({}, {})", to.x, to.y)))
+                this.report(
+                    &p.after,
+                    text(format!("moved to desktop ({}, {})", to.x, to.y)),
+                )
             })
             .await,
         )
@@ -362,6 +420,7 @@ impl ComputerUse {
         let this = self.clone();
         finish(
             blocking(move || {
+                p.after.validate()?;
                 let count = p.count.unwrap_or(1);
                 if !(1..=3).contains(&count) {
                     return Err(Error::InvalidArgument("count must be 1, 2 or 3".into()));
@@ -375,7 +434,7 @@ impl ComputerUse {
                     message.push_str(&format!(" at desktop ({}, {})", to.x, to.y));
                 }
                 this.input.mouse_click(button, count)?;
-                Ok(text(message))
+                this.report(&p.after, text(message))
             })
             .await,
         )
@@ -387,6 +446,7 @@ impl ComputerUse {
         let this = self.clone();
         finish(
             blocking(move || {
+                p.after.validate()?;
                 // Resolve both ends first so a bad target cannot leave a button held down.
                 let from = this.locate(Point {
                     x: p.from_x,
@@ -401,10 +461,13 @@ impl ComputerUse {
                 let moved = this.input.mouse_move(to);
                 let released = this.input.mouse_button(MouseButton::Left, false);
                 moved.and(released)?;
-                Ok(text(format!(
-                    "dragged from desktop ({}, {}) to ({}, {})",
-                    from.x, from.y, to.x, to.y
-                )))
+                this.report(
+                    &p.after,
+                    text(format!(
+                        "dragged from desktop ({}, {}) to ({}, {})",
+                        from.x, from.y, to.x, to.y
+                    )),
+                )
             })
             .await,
         )
@@ -416,6 +479,7 @@ impl ComputerUse {
         let this = self.clone();
         finish(
             blocking(move || {
+                p.after.validate()?;
                 let (dx, dy) = (p.dx.unwrap_or(0), p.dy.unwrap_or(0));
                 if dx == 0 && dy == 0 {
                     return Err(Error::InvalidArgument("give dx and/or dy".into()));
@@ -424,7 +488,7 @@ impl ComputerUse {
                     this.input.mouse_move(this.locate(at)?)?;
                 }
                 this.input.scroll(dx, dy)?;
-                Ok(text(format!("scrolled by ({dx}, {dy})")))
+                this.report(&p.after, text(format!("scrolled by ({dx}, {dy})")))
             })
             .await,
         )
@@ -433,11 +497,15 @@ impl ComputerUse {
     /// Type text into whatever has keyboard focus.
     #[tool]
     async fn type_text(&self, Parameters(p): Parameters<TypeTextParams>) -> CallToolResult {
-        let input = self.input.clone();
+        let this = self.clone();
         finish(
             blocking(move || {
-                input.type_text(&p.text)?;
-                Ok(text(format!("typed {} characters", p.text.chars().count())))
+                p.after.validate()?;
+                this.input.type_text(&p.text)?;
+                this.report(
+                    &p.after,
+                    text(format!("typed {} characters", p.text.chars().count())),
+                )
             })
             .await,
         )
@@ -446,12 +514,13 @@ impl ComputerUse {
     /// Press a key or key combination, e.g. `enter`, `ctrl+c`, `alt+f4`, `meta+d`.
     #[tool]
     async fn key(&self, Parameters(p): Parameters<KeyParams>) -> CallToolResult {
-        let input = self.input.clone();
+        let this = self.clone();
         finish(
             blocking(move || {
+                p.after.validate()?;
                 let combo: KeyCombo = p.combo.parse()?;
-                input.key(&combo)?;
-                Ok(text(format!("pressed {combo}")))
+                this.input.key(&combo)?;
+                this.report(&p.after, text(format!("pressed {combo}")))
             })
             .await,
         )

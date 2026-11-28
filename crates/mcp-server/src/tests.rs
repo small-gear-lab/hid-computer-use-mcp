@@ -628,3 +628,146 @@ async fn zoom_and_wait_are_listed() {
         .collect();
     assert!(names.contains(&"zoom".to_string()) && names.contains(&"wait".to_string()));
 }
+
+// ---- settle_ms and return_screenshot ---------------------------------------------
+
+fn kinds(result: &CallToolResult) -> Vec<String> {
+    content(result)
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["type"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn actions_return_only_text_by_default() {
+    let rig = rig().await;
+    rig.call("screenshot", json!({"monitor": 1})).await;
+    for (tool, args) in [
+        ("click", json!({"x": 5, "y": 5})),
+        ("mouse_move", json!({"x": 5, "y": 5})),
+        ("scroll", json!({"dy": 1})),
+        ("type_text", json!({"text": "a"})),
+        ("key", json!({"combo": "a"})),
+        (
+            "drag",
+            json!({"from_x": 1, "from_y": 1, "to_x": 9, "to_y": 9}),
+        ),
+    ] {
+        let result = rig.call(tool, args).await;
+        assert_eq!(kinds(&result), ["text"], "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn return_screenshot_appends_a_fresh_image_of_the_same_monitor() {
+    let rig = rig().await;
+    rig.call("screenshot", json!({"monitor": 0})).await;
+    let result = rig
+        .call(
+            "click",
+            json!({"x": 10, "y": 10, "return_screenshot": true}),
+        )
+        .await;
+    assert!(!is_error(&result), "{}", message(&result));
+    assert_eq!(kinds(&result), ["text", "image", "text"]);
+    let json = content(&result);
+    let meta: Value = serde_json::from_str(json[2]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(meta["monitor"], 0, "the monitor the model was looking at");
+    // the click happened before the screenshot was taken
+    assert_eq!(rig.input.events().len(), 2);
+    assert_eq!(rig.server.last_screenshot().unwrap().monitor, 0);
+}
+
+#[tokio::test]
+async fn return_screenshot_works_for_every_action_even_before_any_screenshot() {
+    let rig = rig().await;
+    let result = rig
+        .call("key", json!({"combo": "enter", "return_screenshot": true}))
+        .await;
+    assert_eq!(kinds(&result), ["text", "image", "text"]);
+    let json = content(&result);
+    let meta: Value = serde_json::from_str(json[2]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        meta["monitor"], 1,
+        "no earlier screenshot: the primary monitor"
+    );
+
+    let result = rig
+        .call("type_text", json!({"text": "x", "return_screenshot": true}))
+        .await;
+    assert_eq!(kinds(&result), ["text", "image", "text"]);
+    let result = rig
+        .call("scroll", json!({"dy": 2, "return_screenshot": false}))
+        .await;
+    assert_eq!(kinds(&result), ["text"]);
+}
+
+#[tokio::test]
+async fn settle_ms_waits_after_the_action() {
+    let rig = rig().await;
+    let start = std::time::Instant::now();
+    let result = rig
+        .call("key", json!({"combo": "a", "settle_ms": 250}))
+        .await;
+    assert!(!is_error(&result));
+    assert!(start.elapsed() >= std::time::Duration::from_millis(240));
+    assert_eq!(kinds(&result), ["text"], "waiting alone returns no image");
+}
+
+#[tokio::test]
+async fn an_excessive_settle_time_is_refused_before_the_action() {
+    let rig = rig().await;
+    rig.call("screenshot", json!({"monitor": 1})).await;
+    for (tool, args) in [
+        ("click", json!({"x": 1, "y": 1, "settle_ms": 10001})),
+        ("key", json!({"combo": "a", "settle_ms": 99999})),
+        ("type_text", json!({"text": "a", "settle_ms": 10001})),
+        ("mouse_move", json!({"x": 1, "y": 1, "settle_ms": 10001})),
+        ("scroll", json!({"dy": 1, "settle_ms": 10001})),
+        (
+            "drag",
+            json!({"from_x": 1, "from_y": 1, "to_x": 2, "to_y": 2, "settle_ms": 10001}),
+        ),
+    ] {
+        let result = rig.call(tool, args).await;
+        assert!(is_error(&result), "{tool}");
+        assert!(message(&result).contains("settle_ms"), "{tool}");
+    }
+    assert!(rig.input.events().is_empty(), "nothing was sent");
+}
+
+#[tokio::test]
+async fn a_failed_action_returns_no_screenshot() {
+    let rig = rig().await;
+    let result = rig
+        .call(
+            "key",
+            json!({"combo": "ctrl+banana", "return_screenshot": true}),
+        )
+        .await;
+    assert!(is_error(&result));
+    assert_eq!(kinds(&result), ["text"]);
+}
+
+#[tokio::test]
+async fn the_options_are_in_every_action_schema() {
+    let rig = rig().await;
+    let tools = rig.client.list_all_tools().await.unwrap();
+    for name in ["mouse_move", "click", "drag", "scroll", "type_text", "key"] {
+        let tool = tools.iter().find(|t| t.name == name).unwrap();
+        let schema = serde_json::to_value(&tool.input_schema).unwrap();
+        let props = &schema["properties"];
+        assert!(props["settle_ms"].is_object(), "{name}: {schema}");
+        assert!(props["return_screenshot"].is_object(), "{name}: {schema}");
+        // optional: not in `required`
+        let required = schema["required"].as_array().cloned().unwrap_or_default();
+        assert!(
+            !required
+                .iter()
+                .any(|r| r == "settle_ms" || r == "return_screenshot"),
+            "{name}"
+        );
+    }
+}
