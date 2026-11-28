@@ -13,7 +13,7 @@ backend = "none"
 #[test]
 fn the_example_file_parses_and_builds_every_profile() {
     let config = Config::parse(EXAMPLE).unwrap();
-    assert_eq!(config.profiles.len(), 2);
+    assert_eq!(config.profiles.len(), 3);
     for (name, profile) in &config.profiles {
         profile.build().unwrap_or_else(|e| panic!("{name}: {e}"));
     }
@@ -234,4 +234,35 @@ async fn a_profile_drives_real_helper_processes() {
     assert_eq!(lines[1], "click --button left --count 1");
     assert_eq!(lines[2], "key -- ctrl+c");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn the_hid_serial_backend_is_configured_and_reaches_what_hid_space_says() {
+    use computer_use_core::HidSpace;
+    let build = |extra: &str| {
+        let text = format!(
+            "[profiles.p.capture]\nbackend=\"command\"\ncommand=[\"c\"]\n[profiles.p.input]\nbackend=\"hid_serial\"\nport=\"/dev/ttyACM0\"\n{extra}"
+        );
+        Config::parse(&text).map(|c| c.profile(None).unwrap().1.build())
+    };
+    // building does not open the port; that happens on first use
+    assert!(build("").unwrap().is_ok());
+    assert!(build("hid_space = \"virtual_desktop\"").unwrap().is_ok());
+    assert!(build("hid_space = { monitor = 1 }").unwrap().is_ok());
+    assert!(build("hid_space = \"everywhere\"").is_err());
+    assert!(build("hid_spac = \"primary\"").is_err());
+    assert!(build("timeout_secs = 0").unwrap().is_err());
+    let empty_port = "[profiles.p.capture]\nbackend=\"command\"\ncommand=[\"c\"]\n[profiles.p.input]\nbackend=\"hid_serial\"\nport=\"\"";
+    assert!(Config::parse(empty_port)
+        .unwrap()
+        .profile(None)
+        .unwrap()
+        .1
+        .build()
+        .is_err());
+
+    assert_eq!(
+        HidSpace::from(HidSpaceConfig::Monitor(2)),
+        HidSpace::Monitor(2)
+    );
 }

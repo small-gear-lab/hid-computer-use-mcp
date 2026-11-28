@@ -7,8 +7,9 @@ How the screen is captured and how input is delivered are **swappable backends**
 server can drive the machine it runs on, a Windows machine from WSL2, or (planned) any machine
 through a small USB device that shows up to it as an ordinary keyboard and mouse.
 
-> **Status: early.** Screen capture and input on Windows (including from WSL2) work. The USB HID
-> device (M5Stick firmware) and the Linux/GNOME backends are not implemented yet; see the
+> **Status: early.** Screen capture and input on Windows (including from WSL2) work. The host
+> side of the USB HID device exists, but the M5Stick firmware and the Linux/GNOME backends are not
+> written yet; see the
 > [issues](https://github.com/small-gear-lab/hid-computer-use-mcp/issues).
 
 ## Tools
@@ -41,7 +42,7 @@ input is refused, not misdirected, when the chosen input backend cannot reach th
 | | Capture | Input |
 | --- | --- | --- |
 | Windows (also from WSL2) | `capture.exe` (command backend) | `input.exe`, `SendInput` (command backend) |
-| USB HID device | n/a (capture is separate) | planned: M5Stick (ESP32-S3) acting as keyboard + mouse |
+| USB HID device | n/a (capture is separate) | `hid_serial`: the host side of the M5Stick (ESP32-S3) keyboard + mouse, protocol in [docs/protocol.md](docs/protocol.md); tested against a simulated device, the firmware is not written yet |
 | Linux / GNOME | planned | planned |
 
 `SendInput` reaches every monitor but, like any injected input, not the UAC prompt, the sign-in
@@ -92,6 +93,7 @@ Safeguards such as an emergency stop, rate limits and an allow list are planned 
 | `core` | Coordinate conversion, key parser, backend traits, capabilities, mocks |
 | `command-runner` | Runs an external command with a timeout |
 | `capture-command`, `input-command` | Backends that drive helper programs |
+| `hid-serial` | The USB HID device: protocol, client, simulated device, `HidInput` backend |
 | `capture-windows`, `input-windows` | The Windows helpers `capture.exe` and `input.exe` |
 | `mcp-server` | The MCP server and its configuration |
 

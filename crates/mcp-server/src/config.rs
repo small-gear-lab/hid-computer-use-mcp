@@ -9,8 +9,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use capture_command::CommandCapture;
+use hid_serial::{HidClient, HidInput};
 use input_command::CommandInput;
 use serde::Deserialize;
+
+use computer_use_core::{CaptureBackend, InputBackend};
 
 use crate::{ComputerUse, NoInput, DEFAULT_MAX_LONG_EDGE};
 
@@ -55,6 +58,34 @@ pub enum InputConfig {
         command: Vec<String>,
         timeout_secs: Option<f64>,
     },
+    /// The USB HID device (M5Stick) on a serial port. It reaches what software injection
+    /// cannot (UAC, sign-in, BIOS), but only the monitor its absolute range maps onto.
+    HidSerial {
+        /// e.g. `/dev/ttyACM0` or `COM5`.
+        port: String,
+        /// What the target maps the device's absolute range onto. Defaults to `primary`.
+        hid_space: Option<HidSpaceConfig>,
+        timeout_secs: Option<f64>,
+    },
+}
+
+/// `"primary"`, `"virtual_desktop"` or `{ monitor = 1 }`.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HidSpaceConfig {
+    Primary,
+    VirtualDesktop,
+    Monitor(usize),
+}
+
+impl From<HidSpaceConfig> for computer_use_core::HidSpace {
+    fn from(c: HidSpaceConfig) -> Self {
+        match c {
+            HidSpaceConfig::Primary => Self::Primary,
+            HidSpaceConfig::VirtualDesktop => Self::VirtualDesktop,
+            HidSpaceConfig::Monitor(i) => Self::Monitor(i),
+        }
+    }
 }
 
 impl Config {
@@ -129,10 +160,10 @@ impl Profile {
                 if let Some(t) = timeout(*t, "capture")? {
                     capture = capture.timeout(t);
                 }
-                Arc::new(capture) as Arc<dyn computer_use_core::CaptureBackend>
+                Arc::new(capture) as Arc<dyn CaptureBackend>
             }
         };
-        let input: Arc<dyn computer_use_core::InputBackend> = match &self.input {
+        let input: Arc<dyn InputBackend> = match &self.input {
             InputConfig::None => Arc::new(NoInput),
             InputConfig::Sendinput {
                 command,
@@ -144,6 +175,21 @@ impl Profile {
                     input = input.timeout(t);
                 }
                 Arc::new(input)
+            }
+            InputConfig::HidSerial {
+                port,
+                hid_space,
+                timeout_secs: t,
+            } => {
+                if port.is_empty() {
+                    return Err("input: port must name a serial port".into());
+                }
+                let mut client = HidClient::serial(port.clone());
+                if let Some(t) = timeout(*t, "input")? {
+                    client = client.timeout(t);
+                }
+                let space = hid_space.map_or(computer_use_core::HidSpace::Primary, Into::into);
+                Arc::new(HidInput::new(client, capture.clone(), space))
             }
         };
         let max_long_edge = self.max_long_edge.unwrap_or(DEFAULT_MAX_LONG_EDGE);
