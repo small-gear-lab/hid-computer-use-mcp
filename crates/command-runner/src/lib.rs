@@ -1,3 +1,5 @@
+//! Runs an external command with a timeout. A trait, so tests can substitute a fake.
+
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::thread;
@@ -27,7 +29,7 @@ impl CommandRunner for ProcessRunner {
     fn run(&self, argv: &[String], timeout: Duration) -> Result<Output> {
         let (program, args) = argv
             .split_first()
-            .ok_or_else(|| Error::Backend("capture command is empty".into()))?;
+            .ok_or_else(|| Error::Backend("command is empty".into()))?;
 
         let mut child = Command::new(program)
             .args(args)

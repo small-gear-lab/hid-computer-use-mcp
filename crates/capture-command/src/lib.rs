@@ -14,8 +14,6 @@
 //!   the backend assumes a single monitor (index 0) whose size comes from the
 //!   PNG it receives.
 
-mod runner;
-
 use std::io::Cursor;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -23,7 +21,7 @@ use std::time::Duration;
 use computer_use_core::{Capture, CaptureBackend, Error, Monitor, Rect, Result, Size};
 use serde::Deserialize;
 
-pub use runner::{CommandRunner, Output, ProcessRunner};
+pub use command_runner::{CommandRunner, Output, ProcessRunner};
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 

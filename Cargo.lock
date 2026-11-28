@@ -201,6 +201,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 name = "capture-command"
 version = "0.1.0"
 dependencies = [
+ "command-runner",
  "computer-use-core",
  "image",
  "serde",
@@ -330,6 +331,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d07550c9036bf2ae0c684c4297d503f838287c83c53686d05370d0e139ae570"
 
 [[package]]
+name = "command-runner"
+version = "0.1.0"
+dependencies = [
+ "computer-use-core",
+]
+
+[[package]]
 name = "computer-use-core"
 version = "0.1.0"
 dependencies = [
@@ -344,13 +352,16 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "capture-command",
+ "clap",
  "computer-use-core",
  "image",
+ "input-command",
  "rmcp",
  "schemars",
  "serde",
  "serde_json",
  "tokio",
+ "toml",
 ]
 
 [[package]]
@@ -915,6 +926,15 @@ dependencies = [
  "hashbrown",
  "serde",
  "serde_core",
+]
+
+[[package]]
+name = "input-command"
+version = "0.1.0"
+dependencies = [
+ "capture-command",
+ "command-runner",
+ "computer-use-core",
 ]
 
 [[package]]

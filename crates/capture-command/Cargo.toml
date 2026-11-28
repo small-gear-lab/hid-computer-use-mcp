@@ -7,6 +7,7 @@ description = "CaptureBackend that runs an external command and reads a PNG from
 
 [dependencies]
 computer-use-core = { path = "../core" }
+command-runner = { path = "../command-runner" }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
