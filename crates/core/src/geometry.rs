@@ -1,0 +1,140 @@
+use serde::{Deserialize, Serialize};
+
+/// Maximum value of an absolute HID axis.
+pub const HID_MAX: u16 = 32767;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Size {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A rectangle on the virtual desktop, in physical pixels. `x`/`y` may be negative.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Authoritative description of how a returned image relates to the desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenshotMeta {
+    pub monitor: usize,
+    /// The region of the virtual desktop that was captured.
+    pub source: Rect,
+    /// Pixel size of the image returned to the model.
+    pub image: Size,
+}
+
+/// Convert a point on the returned image to virtual-desktop pixels.
+///
+/// Uses the pixel centre (`(2x+1) * source / (2 * image)`) and floors, so the
+/// result always lies inside `source`. Out-of-range input is clamped.
+pub fn image_to_desktop(meta: &ScreenshotMeta, p: Point) -> Point {
+    Point {
+        x: meta.source.x + axis(p.x, meta.image.width, meta.source.width) as i32,
+        y: meta.source.y + axis(p.y, meta.image.height, meta.source.height) as i32,
+    }
+}
+
+/// Convert virtual-desktop pixels to an absolute HID position `(x, y)`.
+///
+/// `hid_space` is the desktop rectangle that `0..=HID_MAX` maps onto: the
+/// primary monitor or the whole virtual desktop, depending on the target OS.
+/// Uses the pixel centre and floors; out-of-range input is clamped.
+pub fn desktop_to_hid(hid_space: &Rect, p: Point) -> (u16, u16) {
+    (
+        hid_axis(p.x - hid_space.x, hid_space.width),
+        hid_axis(p.y - hid_space.y, hid_space.height),
+    )
+}
+
+/// Map pixel `v` of an axis of `from` pixels onto an axis of `to` pixels.
+fn axis(v: i32, from: u32, to: u32) -> u32 {
+    let from = from.max(1) as i64;
+    let v = (v as i64).clamp(0, from - 1);
+    (((2 * v + 1) * to as i64) / (2 * from)) as u32
+}
+
+fn hid_axis(v: i32, size: u32) -> u16 {
+    let size = size.max(1) as i64;
+    let v = (v as i64).clamp(0, size - 1);
+    (((2 * v + 1) * HID_MAX as i64) / (2 * size)) as u16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Monitor layout measured with capture.exe --list.
+    const PRIMARY: Rect = Rect { x: 0, y: 0, width: 1920, height: 1080 };
+    const UHD: Rect = Rect { x: 1920, y: -1513, width: 3840, height: 2160 };
+    const DESKTOP: Rect = Rect { x: 0, y: -1513, width: 5760, height: 2593 };
+
+    fn meta(source: Rect, w: u32, h: u32) -> ScreenshotMeta {
+        ScreenshotMeta { monitor: 0, source, image: Size { width: w, height: h } }
+    }
+
+    #[test]
+    fn identity_when_not_scaled() {
+        let m = meta(PRIMARY, 1920, 1080);
+        assert_eq!(image_to_desktop(&m, Point { x: 0, y: 0 }), Point { x: 0, y: 0 });
+        assert_eq!(image_to_desktop(&m, Point { x: 1919, y: 1079 }), Point { x: 1919, y: 1079 });
+    }
+
+    #[test]
+    fn scaled_4k_maps_into_source_with_negative_origin() {
+        let m = meta(UHD, 1568, 882);
+        let a = image_to_desktop(&m, Point { x: 0, y: 0 });
+        let b = image_to_desktop(&m, Point { x: 1567, y: 881 });
+        assert!(a.x >= 1920 && a.y >= -1513);
+        assert!(b.x < 1920 + 3840 && b.y < -1513 + 2160);
+        // centre of the image lands near the centre of the monitor
+        let c = image_to_desktop(&m, Point { x: 784, y: 441 });
+        assert!((c.x - (1920 + 1920)).abs() <= 3 && (c.y - (-1513 + 1080)).abs() <= 3);
+    }
+
+    #[test]
+    fn out_of_range_is_clamped_inside_source() {
+        let m = meta(UHD, 1568, 882);
+        let p = image_to_desktop(&m, Point { x: 99999, y: -5 });
+        assert!(p.x < 1920 + 3840 && p.y >= -1513);
+    }
+
+    #[test]
+    fn hid_corners_primary_space() {
+        let (x0, y0) = desktop_to_hid(&PRIMARY, Point { x: 0, y: 0 });
+        let (x1, y1) = desktop_to_hid(&PRIMARY, Point { x: 1919, y: 1079 });
+        assert!(x0 < 20 && y0 < 20);
+        assert!(x1 > HID_MAX - 20 && y1 > HID_MAX - 20);
+    }
+
+    #[test]
+    fn hid_virtual_desktop_space_with_negative_y() {
+        // Top-left pixel of the 4K monitor is at the very top of the desktop.
+        let (_, y) = desktop_to_hid(&DESKTOP, Point { x: 1920, y: -1513 });
+        assert!(y < 20);
+        // Primary monitor's origin is lower down and to the left.
+        let (x, y) = desktop_to_hid(&DESKTOP, Point { x: 0, y: 0 });
+        assert!(x < 20);
+        assert!((y as i64 - (1513 * HID_MAX as i64 / 2593)).abs() < 20);
+    }
+
+    #[test]
+    fn hid_is_monotonic() {
+        let mut last = 0;
+        for px in 0..5760 {
+            let (x, _) = desktop_to_hid(&DESKTOP, Point { x: px, y: 0 });
+            assert!(x >= last);
+            last = x;
+        }
+    }
+}
