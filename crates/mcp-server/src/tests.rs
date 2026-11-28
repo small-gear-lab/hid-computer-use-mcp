@@ -409,3 +409,222 @@ async fn the_last_screenshot_gives_the_basis_for_click_coordinates() {
     assert!(p.x < 1920 + 3840 && p.x > 1920 + 3800, "{p:?}");
     assert!(p.y < -1513 + 2160 && p.y > -1513 + 2120, "{p:?}");
 }
+
+// ---- zoom and wait -------------------------------------------------------------
+
+/// A monitor whose pixel (x, y) has the colour (x % 256, y % 256, 7): the content of a
+/// crop shows exactly where it was cut from.
+struct Gradient {
+    monitor: computer_use_core::Monitor,
+}
+
+impl Gradient {
+    fn new(x: i32, y: i32, width: u32, height: u32) -> Self {
+        Self {
+            monitor: computer_use_core::Monitor {
+                index: 0,
+                name: "gradient".into(),
+                rect: Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                },
+                scale_factor: 1.0,
+                primary: true,
+            },
+        }
+    }
+}
+
+impl CaptureBackend for Gradient {
+    fn monitors(&self) -> computer_use_core::Result<Vec<computer_use_core::Monitor>> {
+        Ok(vec![self.monitor.clone()])
+    }
+    fn capture(&self, _: usize) -> computer_use_core::Result<computer_use_core::Capture> {
+        let r = self.monitor.rect;
+        let img = image::RgbaImage::from_fn(r.width, r.height, |x, y| {
+            image::Rgba([(x % 256) as u8, (y % 256) as u8, 7, 255])
+        });
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        Ok(computer_use_core::Capture {
+            monitor: self.monitor.clone(),
+            png,
+            size: Size {
+                width: r.width,
+                height: r.height,
+            },
+        })
+    }
+}
+
+async fn gradient_rig(monitor: Gradient, max_long_edge: u32) -> Rig {
+    let input = Arc::new(MockInput::reaching_all());
+    let server =
+        ComputerUse::new(Arc::new(monitor), input.clone()).with_max_long_edge(max_long_edge);
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    let running = server.clone();
+    tokio::spawn(async move {
+        running
+            .serve(server_io)
+            .await
+            .unwrap()
+            .waiting()
+            .await
+            .unwrap();
+    });
+    Rig {
+        client: ().serve(client_io).await.unwrap(),
+        input,
+        server,
+    }
+}
+
+fn first_pixel(result: &CallToolResult) -> [u8; 4] {
+    let json = content(result);
+    let png = base64::engine::general_purpose::STANDARD
+        .decode(json[0]["data"].as_str().unwrap())
+        .unwrap();
+    image::load_from_memory(&png)
+        .unwrap()
+        .to_rgba8()
+        .get_pixel(0, 0)
+        .0
+}
+
+#[tokio::test]
+async fn zoom_crops_the_requested_region_at_full_resolution() {
+    // not scaled (the long edge is below the limit), origin at (1000, -500)
+    let rig = gradient_rig(Gradient::new(1000, -500, 400, 300), 1568).await;
+    rig.call("screenshot", json!({})).await;
+
+    let result = rig
+        .call(
+            "zoom",
+            json!({"x": 100, "y": 50, "width": 80, "height": 40}),
+        )
+        .await;
+    assert!(!is_error(&result), "{}", message(&result));
+    let (size, meta) = image_and_meta(&result);
+
+    assert_eq!(size, (80, 40));
+    assert_eq!(
+        meta["source"],
+        json!({"x": 1100, "y": -450, "width": 80, "height": 40})
+    );
+    assert_eq!(meta["image"], json!({"width": 80, "height": 40}));
+    // the crop starts at monitor pixel (100, 50)
+    assert_eq!(first_pixel(&result), [100, 50, 7, 255]);
+}
+
+#[tokio::test]
+async fn zoom_uses_the_original_pixels_not_the_downscaled_ones() {
+    // 400x300 shown at 200x150: image (10,10) is monitor pixel (20,20)
+    let rig = gradient_rig(Gradient::new(0, 0, 400, 300), 200).await;
+    let (size, _) = image_and_meta(&rig.call("screenshot", json!({})).await);
+    assert_eq!(size, (200, 150));
+
+    let result = rig
+        .call("zoom", json!({"x": 10, "y": 10, "width": 50, "height": 30}))
+        .await;
+    let (size, meta) = image_and_meta(&result);
+    // 50x30 image pixels are 100x60 source pixels, returned at that detail
+    assert_eq!(size, (100, 60));
+    assert_eq!(
+        meta["source"],
+        json!({"x": 20, "y": 20, "width": 100, "height": 60})
+    );
+    assert_eq!(first_pixel(&result), [20, 20, 7, 255]);
+}
+
+#[tokio::test]
+async fn a_large_zoom_is_downscaled_like_a_screenshot() {
+    let rig = gradient_rig(Gradient::new(0, 0, 400, 300), 100).await;
+    rig.call("screenshot", json!({})).await;
+    let (size, meta) = image_and_meta(
+        &rig.call("zoom", json!({"x": 0, "y": 0, "width": 100, "height": 75}))
+            .await,
+    );
+    assert_eq!(size, (100, 75));
+    assert_eq!(
+        meta["source"],
+        json!({"x": 0, "y": 0, "width": 400, "height": 300})
+    );
+}
+
+#[tokio::test]
+async fn clicks_after_a_zoom_use_the_zoomed_coordinates() {
+    let rig = gradient_rig(Gradient::new(1000, -500, 400, 300), 1568).await;
+    rig.call("screenshot", json!({})).await;
+    rig.call(
+        "zoom",
+        json!({"x": 100, "y": 50, "width": 80, "height": 40}),
+    )
+    .await;
+    assert_eq!(
+        rig.server.last_screenshot().unwrap().source,
+        Rect {
+            x: 1100,
+            y: -450,
+            width: 80,
+            height: 40
+        }
+    );
+    rig.call("mouse_move", json!({"x": 0, "y": 0})).await;
+    // the top-left of the zoomed image is desktop (1100, -450)
+    assert_eq!(
+        rig.input.events(),
+        vec![InputEvent::Move(Point { x: 1100, y: -450 })]
+    );
+}
+
+#[tokio::test]
+async fn zoom_needs_a_screenshot_and_a_region_inside_it() {
+    let rig = gradient_rig(Gradient::new(0, 0, 400, 300), 1568).await;
+    let result = rig
+        .call("zoom", json!({"x": 0, "y": 0, "width": 10, "height": 10}))
+        .await;
+    assert!(is_error(&result) && message(&result).contains("screenshot first"));
+
+    rig.call("screenshot", json!({})).await;
+    for region in [
+        json!({"x": 500, "y": 0, "width": 10, "height": 10}),
+        json!({"x": 0, "y": 0, "width": 0, "height": 10}),
+    ] {
+        let result = rig.call("zoom", region).await;
+        assert!(is_error(&result), "{}", message(&result));
+        assert!(message(&result).contains("outside"), "{}", message(&result));
+    }
+}
+
+#[tokio::test]
+async fn wait_waits_and_rejects_silly_durations() {
+    let rig = rig().await;
+    let start = std::time::Instant::now();
+    let result = rig.call("wait", json!({"seconds": 0.2})).await;
+    assert!(!is_error(&result));
+    assert!(start.elapsed() >= std::time::Duration::from_millis(190));
+
+    for seconds in [-1.0, 31.0, 1e9] {
+        assert!(
+            is_error(&rig.call("wait", json!({"seconds": seconds})).await),
+            "{seconds}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn zoom_and_wait_are_listed() {
+    let rig = rig().await;
+    let names: Vec<_> = rig
+        .client
+        .list_all_tools()
+        .await
+        .unwrap()
+        .iter()
+        .map(|t| t.name.to_string())
+        .collect();
+    assert!(names.contains(&"zoom".to_string()) && names.contains(&"wait".to_string()));
+}

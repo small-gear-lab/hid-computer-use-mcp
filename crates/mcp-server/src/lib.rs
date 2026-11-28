@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use computer_use_core::{
-    fit_long_edge, image_to_desktop, CaptureBackend, Error, InputBackend, KeyCombo, MouseButton,
-    Point, ScreenshotMeta,
+    fit_long_edge, image_rect_to_source, image_to_desktop, CaptureBackend, Error, InputBackend,
+    KeyCombo, MouseButton, Point, Rect, ScreenshotMeta, Size,
 };
 use rmcp::{
     handler::server::wrapper::Parameters,
@@ -41,6 +41,22 @@ pub struct ComputerUse {
 pub struct ScreenshotParams {
     /// Monitor index from `list_monitors`. Defaults to the primary monitor.
     pub monitor: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ZoomParams {
+    /// Left edge of the region, in pixels of the latest screenshot.
+    pub x: i32,
+    /// Top edge of the region, in pixels of the latest screenshot.
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WaitParams {
+    /// How long to wait, in seconds (at most 30).
+    pub seconds: f64,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -134,6 +150,28 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| Error::Backend(format!("backend task failed: {e}")))?
 }
 
+/// The longest wait the `wait` tool accepts.
+pub const MAX_WAIT_SECS: f64 = 30.0;
+
+/// The image and the text metadata block a screenshot-like result consists of. The metadata
+/// has the integer `source` and `image` sizes as the authority and `derived` for reference.
+fn picture(png: Vec<u8>, meta: &ScreenshotMeta) -> Vec<ContentBlock> {
+    let (scale_x, scale_y) = meta.derived_scale();
+    let meta_json = serde_json::json!({
+        "monitor": meta.monitor,
+        "source": meta.source,
+        "image": meta.image,
+        "derived": {"scale": {"x": scale_x, "y": scale_y}},
+    });
+    vec![
+        ContentBlock::image(
+            base64::engine::general_purpose::STANDARD.encode(png),
+            "image/png",
+        ),
+        ContentBlock::text(meta_json.to_string()),
+    ]
+}
+
 /// Both coordinates or neither.
 fn optional_point(x: Option<i32>, y: Option<i32>) -> Result<Option<Point>, Error> {
     match (x, y) {
@@ -216,7 +254,7 @@ impl ComputerUse {
             };
             let shot = capture.capture(index)?;
             let image = fit_long_edge(shot.size, max_long_edge);
-            let png = resize::resize_png(&shot.png, shot.size, image)?;
+            let png = resize::crop_and_resize_png(&shot.png, shot.size, None, image)?;
             let meta = ScreenshotMeta {
                 monitor: shot.monitor.index,
                 source: shot.monitor.rect,
@@ -227,21 +265,80 @@ impl ComputerUse {
         .await;
         finish(shot.map(|(png, meta)| {
             *self.last_screenshot.lock().unwrap() = Some(meta);
-            let (scale_x, scale_y) = meta.derived_scale();
-            let meta_json = serde_json::json!({
-                "monitor": meta.monitor,
-                "source": meta.source,
-                "image": meta.image,
-                "derived": {"scale": {"x": scale_x, "y": scale_y}},
-            });
-            vec![
-                ContentBlock::image(
-                    base64::engine::general_purpose::STANDARD.encode(png),
-                    "image/png",
-                ),
-                ContentBlock::text(meta_json.to_string()),
-            ]
+            picture(png, &meta)
         }))
+    }
+
+    /// Look closely at a region of the latest screenshot: it is captured again and cropped at
+    /// full resolution. Returns the image and its metadata; click coordinates then refer to
+    /// this zoomed image, like after any screenshot.
+    #[tool(annotations(read_only_hint = true))]
+    async fn zoom(&self, Parameters(p): Parameters<ZoomParams>) -> CallToolResult {
+        let this = self.clone();
+        let zoomed = blocking(move || {
+            let latest = this.last_screenshot().ok_or_else(|| {
+                Error::InvalidArgument("take a screenshot first: zoom works on its pixels".into())
+            })?;
+            let region = Rect {
+                x: p.x,
+                y: p.y,
+                width: p.width,
+                height: p.height,
+            };
+            let source = image_rect_to_source(&latest, region).ok_or_else(|| {
+                Error::InvalidArgument(format!(
+                    "the region is outside the latest screenshot ({}x{} pixels)",
+                    latest.image.width, latest.image.height
+                ))
+            })?;
+            let shot = this.capture.capture(latest.monitor)?;
+            if shot.size != latest.source_size() {
+                return Err(Error::Backend(format!(
+                    "monitor {} changed size since the screenshot ({}x{} -> {}x{}); take a new screenshot",
+                    latest.monitor,
+                    latest.source.width,
+                    latest.source.height,
+                    shot.size.width,
+                    shot.size.height
+                )));
+            }
+            // The capture is the whole monitor; the crop is relative to its top-left.
+            let crop = Rect {
+                x: source.x - latest.source.x,
+                y: source.y - latest.source.y,
+                width: source.width,
+                height: source.height,
+            };
+            let image = fit_long_edge(
+                Size {
+                    width: crop.width,
+                    height: crop.height,
+                },
+                this.max_long_edge,
+            );
+            let png = resize::crop_and_resize_png(&shot.png, shot.size, Some(crop), image)?;
+            let meta = ScreenshotMeta {
+                monitor: latest.monitor,
+                source,
+                image,
+            };
+            *this.last_screenshot.lock().unwrap() = Some(meta);
+            Ok(picture(png, &meta))
+        })
+        .await;
+        finish(zoomed)
+    }
+
+    /// Wait for the screen to settle (up to 30 seconds), e.g. after opening something.
+    #[tool(annotations(read_only_hint = true))]
+    async fn wait(&self, Parameters(p): Parameters<WaitParams>) -> CallToolResult {
+        if !(p.seconds.is_finite() && (0.0..=MAX_WAIT_SECS).contains(&p.seconds)) {
+            return finish(Err(Error::InvalidArgument(format!(
+                "seconds must be between 0 and {MAX_WAIT_SECS}"
+            ))));
+        }
+        tokio::time::sleep(std::time::Duration::from_secs_f64(p.seconds)).await;
+        finish(Ok(text(format!("waited {} seconds", p.seconds))))
     }
 
     /// Move the mouse pointer to a position in the latest screenshot.
@@ -370,8 +467,9 @@ impl ServerHandler for ComputerUse {
                 env!("CARGO_PKG_VERSION"),
             ))
             .with_instructions(
-                "Take a `screenshot` first (`list_monitors` shows the monitors). Mouse \
-                 coordinates are pixels of the latest screenshot of that monitor.",
+                "Take a `screenshot` first (`list_monitors` shows the monitors); `zoom` looks \
+                 closer at a region. Mouse coordinates are pixels of the latest screenshot \
+                 or zoom.",
             )
     }
 }
