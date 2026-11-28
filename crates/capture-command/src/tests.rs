@@ -1,5 +1,5 @@
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use computer_use_core::{CaptureBackend, Error, Rect, Result};
 
@@ -242,6 +242,8 @@ fn empty_command_is_an_error() {
 
 #[cfg(unix)]
 mod process {
+    use std::time::Instant;
+
     use super::*;
 
     fn fixture(dir: &tempfile::TempDir, name: &str, bytes: &[u8]) -> String {
