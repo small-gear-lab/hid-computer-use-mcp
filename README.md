@@ -1,0 +1,109 @@
+# hid-computer-use-mcp
+
+An [MCP](https://modelcontextprotocol.io) server that lets an AI model use a computer the way a
+person does: look at the screen, move the mouse, click, scroll, type and press keys.
+
+How the screen is captured and how input is delivered are **swappable backends**, so the same
+server can drive the machine it runs on, a Windows machine from WSL2, or (planned) any machine
+through a small USB device that shows up to it as an ordinary keyboard and mouse.
+
+> **Status: early.** Screen capture and input on Windows (including from WSL2) work. The USB HID
+> device (M5Stick firmware) and the Linux/GNOME backends are not implemented yet; see the
+> [issues](https://github.com/small-gear-lab/hid-computer-use-mcp/issues).
+
+## Tools
+
+| Tool | What it does |
+| --- | --- |
+| `list_monitors` | Monitors with position and size in desktop pixels, scale factor, primary flag |
+| `screenshot` | One monitor as a PNG, downscaled (long edge 1568 by default), with metadata |
+| `zoom` | A region of the latest screenshot, captured again and cropped at full resolution |
+| `mouse_move`, `click`, `drag`, `scroll` | Pointer operations at positions in the latest screenshot |
+| `type_text`, `key` | Type text; press `enter`, `ctrl+c`, `alt+f4`, `meta+d`, ... |
+| `wait` | Wait up to 30 s for the screen to settle |
+
+Coordinates are always **pixels of the latest screenshot (or zoom)**. The screenshot metadata
+carries what is needed to map them back:
+
+```json
+{"monitor": 0,
+ "source": {"x": 1920, "y": -1513, "width": 3840, "height": 2160},
+ "image":  {"width": 1568, "height": 882},
+ "derived": {"scale": {"x": 0.40833, "y": 0.40833}}}
+```
+
+`source` and `image` are the authoritative integer sizes; `derived` is for reference only.
+Desktop positions can be negative (a monitor above or to the left of the primary one), and
+input is refused, not misdirected, when the chosen input backend cannot reach that monitor.
+
+## Backends
+
+| | Capture | Input |
+| --- | --- | --- |
+| Windows (also from WSL2) | `capture.exe` (command backend) | `input.exe`, `SendInput` (command backend) |
+| USB HID device | n/a (capture is separate) | planned: M5Stick (ESP32-S3) acting as keyboard + mouse |
+| Linux / GNOME | planned | planned |
+
+`SendInput` reaches every monitor but, like any injected input, not the UAC prompt, the sign-in
+screen or elevated windows. A real HID device reaches those and works on any operating system,
+which is what the firmware is for.
+
+## Quick start (Windows, from WSL2)
+
+Build the two helpers on the Windows side and the server where you run your MCP client:
+
+```powershell
+cargo build --release -p capture-windows -p input-windows   # capture.exe, input.exe
+```
+
+```sh
+cargo build --release -p computer-use-mcp                    # hid-computer-use-mcp
+```
+
+Copy `config.example.toml` to `~/.config/hid-computer-use-mcp/config.toml` and point the paths
+at the helpers. Then register the server with your MCP client, for example:
+
+```json
+{
+  "mcpServers": {
+    "computer-use": {
+      "command": "/path/to/hid-computer-use-mcp",
+      "args": ["--config", "/path/to/config.toml", "--profile", "windows-from-wsl"]
+    }
+  }
+}
+```
+
+A configuration holds named **profiles**, one per machine setup; each picks a capture backend
+and an input backend. `--profile` / `HID_COMPUTER_USE_PROFILE` chooses one, else
+`default_profile`. Unknown keys are errors. The `look-only` profile in the example refuses all
+input.
+
+## Safety
+
+This gives a model control of a real machine. Run it only on machines and accounts where that
+is acceptable, prefer a `look-only` profile until you trust the setup, and watch what it does.
+Safeguards such as an emergency stop, rate limits and an allow list are planned (#21).
+
+## Layout
+
+| Crate | Role |
+| --- | --- |
+| `core` | Coordinate conversion, key parser, backend traits, capabilities, mocks |
+| `command-runner` | Runs an external command with a timeout |
+| `capture-command`, `input-command` | Backends that drive helper programs |
+| `capture-windows`, `input-windows` | The Windows helpers `capture.exe` and `input.exe` |
+| `mcp-server` | The MCP server and its configuration |
+
+## Development
+
+```sh
+scripts/check.sh   # fmt, clippy (all features, -D warnings), tests; also natively on Windows from WSL2
+```
+
+CI runs the same checks on Linux and Windows. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT)
+at your option.
