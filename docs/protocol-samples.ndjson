@@ -1,0 +1,15 @@
+{"send": {"id": 1, "cmd": "hello", "protocol": 1}, "expect": {"id": 1, "ok": true, "protocol": 1}}
+{"send": {"id": 2, "cmd": "ping"}, "expect": {"id": 2, "ok": true}}
+{"send": {"id": 3, "cmd": "mouse_move", "x": 16384, "y": 16384}, "expect": {"id": 3, "ok": true}}
+{"send": {"id": 4, "cmd": "mouse_move", "x": 32768, "y": 0}, "expect": {"id": 4, "ok": false, "error": {"code": "bad_args"}}}
+{"send": {"id": 5, "cmd": "mouse_button", "button": "left", "pressed": true}, "expect": {"id": 5, "ok": true}}
+{"send": {"id": 6, "cmd": "mouse_button", "button": "left", "pressed": false}, "expect": {"id": 6, "ok": true}}
+{"send": {"id": 7, "cmd": "mouse_click", "button": "right", "count": 2}, "expect": {"id": 7, "ok": true}}
+{"send": {"id": 8, "cmd": "mouse_click", "button": "left", "count": 4}, "expect": {"id": 8, "ok": false, "error": {"code": "bad_args"}}}
+{"send": {"id": 9, "cmd": "scroll", "dx": 0, "dy": 3}, "expect": {"id": 9, "ok": true}}
+{"send": {"id": 10, "cmd": "key_tap", "modifiers": 1, "usage": 6}, "expect": {"id": 10, "ok": true}}
+{"send": {"id": 11, "cmd": "key_taps", "taps": [[2, 11], [0, 8], [0, 15], [0, 15], [0, 18]]}, "expect": {"id": 11, "ok": true}}
+{"send": {"id": 12, "cmd": "release_all"}, "expect": {"id": 12, "ok": true}}
+{"send": {"id": 13, "cmd": "no_such_command"}, "expect": {"id": 13, "ok": false, "error": {"code": "unknown_cmd"}}}
+{"send": {"id": 14, "cmd": "key_tap", "modifiers": 1}, "expect": {"id": 14, "ok": false, "error": {"code": "bad_args"}}}
+{"send": {"id": 15, "cmd": "hello", "protocol": 99}, "expect": {"id": 15, "ok": false, "error": {"code": "unsupported_protocol"}}}
