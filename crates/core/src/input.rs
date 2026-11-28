@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::geometry::{Point, Rect};
+use crate::key::KeyCombo;
 use crate::monitor::{bounding_rect, Monitor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,7 +94,7 @@ pub trait InputBackend: Send + Sync {
     /// Press or release a button (for drags).
     fn mouse_button(&self, button: MouseButton, pressed: bool) -> Result<()>;
     fn scroll(&self, dx: i32, dy: i32) -> Result<()>;
-    /// A key combination such as `"ctrl+c"` (parsing is specified in #11).
-    fn key(&self, combo: &str) -> Result<()>;
+    /// Presses a key combination such as `ctrl+c` (parsed by [`KeyCombo`]'s `FromStr`).
+    fn key(&self, combo: &KeyCombo) -> Result<()>;
     fn type_text(&self, text: &str) -> Result<()>;
 }

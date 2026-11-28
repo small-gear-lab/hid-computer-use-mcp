@@ -15,6 +15,13 @@ pub enum Error {
     #[error("{0} is not supported by this backend")]
     Unsupported(&'static str),
 
+    /// The caller gave arguments that cannot be acted on (reported back to the model).
+    #[error("{0}")]
+    InvalidArgument(String),
+
+    #[error("invalid key combination: {0}")]
+    InvalidKey(#[from] crate::key::KeyParseError),
+
     #[error("{0}")]
     Backend(String),
 }

@@ -6,6 +6,7 @@ use crate::capture::{Capture, CaptureBackend};
 use crate::error::{Error, Result};
 use crate::geometry::{Point, Rect, Size};
 use crate::input::{Capabilities, InputBackend, MonitorReach, MouseButton, PointerKind};
+use crate::key::KeyCombo;
 use crate::monitor::Monitor;
 
 /// A two-monitor layout with a negative coordinate, matching a real setup:
@@ -94,7 +95,7 @@ pub enum InputEvent {
     Click(MouseButton, u8),
     Button(MouseButton, bool),
     Scroll(i32, i32),
-    Key(String),
+    Key(KeyCombo),
     Text(String),
 }
 
@@ -150,8 +151,8 @@ impl InputBackend for MockInput {
     fn scroll(&self, dx: i32, dy: i32) -> Result<()> {
         self.push(InputEvent::Scroll(dx, dy))
     }
-    fn key(&self, combo: &str) -> Result<()> {
-        self.push(InputEvent::Key(combo.to_string()))
+    fn key(&self, combo: &KeyCombo) -> Result<()> {
+        self.push(InputEvent::Key(combo.clone()))
     }
     fn type_text(&self, text: &str) -> Result<()> {
         self.push(InputEvent::Text(text.to_string()))

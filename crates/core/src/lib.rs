@@ -15,6 +15,7 @@ pub mod capture;
 pub mod error;
 pub mod geometry;
 pub mod input;
+pub mod key;
 pub mod mock;
 pub mod monitor;
 
@@ -24,4 +25,5 @@ pub use geometry::{
     desktop_to_hid, fit_long_edge, image_to_desktop, Point, Rect, ScreenshotMeta, Size, HID_MAX,
 };
 pub use input::{Capabilities, HidSpace, InputBackend, MonitorReach, MouseButton, PointerKind};
+pub use key::{Key, KeyCombo, KeyParseError, Modifier, NamedKey};
 pub use monitor::{bounding_rect, Monitor};
