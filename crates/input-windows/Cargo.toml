@@ -1,0 +1,22 @@
+[package]
+name = "input-windows"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Windows input injection helper (SendInput): moves the pointer, clicks, scrolls and types"
+
+[[bin]]
+name = "input"
+path = "src/main.rs"
+
+[dependencies]
+computer-use-core = { path = "../core" }
+clap = { version = "4", features = ["derive"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }

@@ -1,0 +1,139 @@
+//! The thin layer that talks to Windows. All decisions are made in `plan`.
+
+use std::mem::size_of;
+
+use computer_use_core::{MouseButton, Point, Rect};
+use windows_sys::Win32::Foundation::{GetLastError, POINT};
+use windows_sys::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC,
+    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
+    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN,
+};
+
+use crate::plan::Event;
+
+/// Makes coordinates physical pixels on every monitor, whatever its scaling.
+pub fn init() {
+    // Fails harmlessly if the awareness was already set.
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+}
+
+pub fn virtual_desktop() -> Rect {
+    unsafe {
+        Rect {
+            x: GetSystemMetrics(SM_XVIRTUALSCREEN),
+            y: GetSystemMetrics(SM_YVIRTUALSCREEN),
+            width: GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1) as u32,
+            height: GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1) as u32,
+        }
+    }
+}
+
+pub fn cursor() -> Result<Point, String> {
+    let mut p = POINT { x: 0, y: 0 };
+    if unsafe { GetCursorPos(&mut p) } == 0 {
+        return Err(format!("GetCursorPos failed (error {})", unsafe {
+            GetLastError()
+        }));
+    }
+    Ok(Point { x: p.x, y: p.y })
+}
+
+fn mouse(flags: u32, data: i32, dx: i32, dy: i32) -> INPUT {
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx,
+                dy,
+                mouseData: data as u32,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+fn keyboard(vk: u16, scan: u16, flags: u32) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: scan,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+fn to_input(event: Event) -> INPUT {
+    match event {
+        Event::MoveAbsolute { x, y } => mouse(
+            MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+            0,
+            x as i32,
+            y as i32,
+        ),
+        Event::Button { button, down } => {
+            let flag = match (button, down) {
+                (MouseButton::Left, true) => MOUSEEVENTF_LEFTDOWN,
+                (MouseButton::Left, false) => MOUSEEVENTF_LEFTUP,
+                (MouseButton::Right, true) => MOUSEEVENTF_RIGHTDOWN,
+                (MouseButton::Right, false) => MOUSEEVENTF_RIGHTUP,
+                (MouseButton::Middle, true) => MOUSEEVENTF_MIDDLEDOWN,
+                (MouseButton::Middle, false) => MOUSEEVENTF_MIDDLEUP,
+            };
+            mouse(flag, 0, 0, 0)
+        }
+        Event::WheelVertical(delta) => mouse(MOUSEEVENTF_WHEEL, delta, 0, 0),
+        Event::WheelHorizontal(delta) => mouse(MOUSEEVENTF_HWHEEL, delta, 0, 0),
+        Event::Key { vk, extended, down } => {
+            let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) } as u16;
+            let mut flags = if down { 0 } else { KEYEVENTF_KEYUP };
+            if extended {
+                flags |= KEYEVENTF_EXTENDEDKEY;
+            }
+            keyboard(vk, scan, flags)
+        }
+        Event::Unicode { unit, down } => keyboard(
+            0,
+            unit,
+            KEYEVENTF_UNICODE | if down { 0 } else { KEYEVENTF_KEYUP },
+        ),
+    }
+}
+
+pub fn send(events: &[Event]) -> Result<(), String> {
+    if events.is_empty() {
+        return Ok(());
+    }
+    let inputs: Vec<INPUT> = events.iter().copied().map(to_input).collect();
+    let sent = unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            size_of::<INPUT>() as i32,
+        )
+    };
+    if sent as usize != inputs.len() {
+        return Err(format!(
+            "SendInput sent {sent} of {} events (error {}); the input may be blocked, e.g. by an elevated window",
+            inputs.len(),
+            unsafe { GetLastError() }
+        ));
+    }
+    Ok(())
+}

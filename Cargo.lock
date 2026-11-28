@@ -918,6 +918,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "input-windows"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "computer-use-core",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
