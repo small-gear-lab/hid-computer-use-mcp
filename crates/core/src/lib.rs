@@ -22,7 +22,8 @@ pub mod monitor;
 pub use capture::{Capture, CaptureBackend};
 pub use error::{Error, Result};
 pub use geometry::{
-    desktop_to_hid, fit_long_edge, image_to_desktop, Point, Rect, ScreenshotMeta, Size, HID_MAX,
+    desktop_to_hid, fit_long_edge, image_to_desktop, normalize_axis, Point, Rect, ScreenshotMeta,
+    Size, HID_MAX,
 };
 pub use input::{Capabilities, HidSpace, InputBackend, MonitorReach, MouseButton, PointerKind};
 pub use key::{Key, KeyCombo, KeyParseError, Modifier, NamedKey};

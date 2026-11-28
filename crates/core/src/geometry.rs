@@ -80,22 +80,25 @@ pub fn image_to_desktop(meta: &ScreenshotMeta, p: Point) -> Point {
 /// Uses the pixel centre and floors; out-of-range input is clamped.
 pub fn desktop_to_hid(hid_space: &Rect, p: Point) -> (u16, u16) {
     (
-        hid_axis(p.x - hid_space.x, hid_space.width),
-        hid_axis(p.y - hid_space.y, hid_space.height),
+        normalize_axis(p.x, hid_space.x, hid_space.width, HID_MAX as u32) as u16,
+        normalize_axis(p.y, hid_space.y, hid_space.height, HID_MAX as u32) as u16,
     )
 }
 
-/// Map pixel `v` of an axis of `from` pixels onto an axis of `to` pixels.
+/// Maps a desktop coordinate to `0..=max` over an axis that starts at `origin` and is
+/// `size` pixels long. The pixel's centre is mapped and the result is floored; positions
+/// outside the axis are clamped. This is the one rounding rule for every absolute
+/// pointer scale (HID uses `HID_MAX`, Windows `SendInput` uses 65535).
+pub fn normalize_axis(v: i32, origin: i32, size: u32, max: u32) -> u32 {
+    let size = size.max(1) as i64;
+    let v = (v as i64 - origin as i64).clamp(0, size - 1);
+    (((2 * v + 1) * max as i64) / (2 * size)) as u32
+}
+
 fn axis(v: i32, from: u32, to: u32) -> u32 {
     let from = from.max(1) as i64;
     let v = (v as i64).clamp(0, from - 1);
     (((2 * v + 1) * to as i64) / (2 * from)) as u32
-}
-
-fn hid_axis(v: i32, size: u32) -> u16 {
-    let size = size.max(1) as i64;
-    let v = (v as i64).clamp(0, size - 1);
-    (((2 * v + 1) * HID_MAX as i64) / (2 * size)) as u16
 }
 
 #[cfg(test)]
@@ -152,6 +155,31 @@ mod tests {
         let (x, y) = m.derived_scale();
         assert!((x - 0.408333).abs() < 1e-5, "{x}");
         assert!((y - 0.408333).abs() < 1e-3, "{y}");
+    }
+
+    #[test]
+    fn normalize_axis_uses_the_pixel_centre_for_any_scale() {
+        // Windows SendInput scale over the 5760x2593 virtual desktop that starts at y=-1513
+        assert_eq!(normalize_axis(0, 0, 5760, 65535), 5);
+        assert_eq!(normalize_axis(5759, 0, 5760, 65535), 65529);
+        assert_eq!(normalize_axis(-1513, -1513, 2593, 65535), 12);
+        assert_eq!(normalize_axis(1079, -1513, 2593, 65535), 65522);
+        // clamped outside the axis
+        assert_eq!(
+            normalize_axis(-9999, 0, 100, 65535),
+            normalize_axis(0, 0, 100, 65535)
+        );
+        assert_eq!(
+            normalize_axis(9999, 0, 100, 65535),
+            normalize_axis(99, 0, 100, 65535)
+        );
+        // monotonic over the whole axis
+        let mut last = 0;
+        for v in 0..1920 {
+            let n = normalize_axis(v, 0, 1920, 65535);
+            assert!(n >= last);
+            last = n;
+        }
     }
 
     #[test]
