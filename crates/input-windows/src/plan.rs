@@ -112,7 +112,11 @@ fn named_vk(k: NamedKey) -> (u16, bool) {
         NamedKey::ScrollLock => (0x91, false),
         NamedKey::PrintScreen => (0x2C, true),
         NamedKey::Pause => (0x13, false),
-        NamedKey::Menu => (0x5D, true), // VK_APPS
+        NamedKey::Menu => (0x5D, true),              // VK_APPS
+        NamedKey::ZenkakuHankaku => (0x19, false),   // VK_KANJI
+        NamedKey::Henkan => (0x1C, false),           // VK_CONVERT
+        NamedKey::Muhenkan => (0x1D, false),         // VK_NONCONVERT
+        NamedKey::KatakanaHiragana => (0x15, false), // VK_KANA
     }
 }
 

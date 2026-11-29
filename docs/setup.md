@@ -127,6 +127,20 @@ pointer range is mapped onto (`hid_space`).
    makes the absolute range span the whole virtual desktop; then use `hid_space = "virtual_desktop"`.
    It needs test-signing mode and an administrator to install; the README has the steps.
 
+7. **Japanese input**: `type_text` through the device sends ASCII only (a USB keyboard sends keys, not
+   characters). Japanese is typed the way a person does it: press the IME keys and type romaji. The
+   key names are `zenkakuhankaku` (半角/全角, aliases `zenkaku`, `hankaku`), `henkan` (変換),
+   `muhenkan` (無変換), `katakanahiragana` (カタカナ/ひらがな, aliases `hiragana`, `kana`) and `eisu`
+   (英数, the Caps Lock key of a Japanese keyboard), together with `space` and `enter` to convert and
+   confirm. Set `layout = "jis"` in the profile for the symbols. To send Japanese text as such, choose
+   a software backend for `type_text` with `via` (`input.exe` sends Unicode).
+   **The target has to treat the device as a Japanese keyboard**, or Windows does not pass 変換, 無変換
+   and ひらがな on (半角/全角 shares the usage of the \` key and arrives either way). On Windows the
+   keyboard type of a USB keyboard comes from `HKLM\SYSTEM\CurrentControlSet\Services\kbdhid\Parameters`
+   (`OverrideKeyboardIdentifier` = `PCAT_106KEY`, `OverrideKeyboardType` = 7, `OverrideKeyboardSubtype`
+   = 2, then restart), the counterpart of the `i8042prt` values that a PS/2 keyboard uses. The real
+   device test checks the keys with `HID_JIS_KEYS=1`.
+
 Where the server runs on a different machine from the target, the serial port has to be reachable
 from the server. From WSL2 that needs `usbipd` (or run the server on Windows); the device itself
 needs nothing but the cable.

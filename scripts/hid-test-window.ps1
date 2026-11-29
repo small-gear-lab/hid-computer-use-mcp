@@ -1,6 +1,6 @@
 # A throw-away window for the real-device tests (crates/mcp-server/tests/real_window.rs): a text box
 # that takes the keyboard focus, a button, and a pad that counts right clicks, double clicks, a drag and
-# the mouse wheel. It prints one JSON line when it is up (with the positions of the button and the
+# the mouse wheel, and records the key codes the text box receives. It prints one JSON line when it is up (with the positions of the button and the
 # pad's centre), and, after 25 seconds, one with what it counted, then closes.
 #
 #   -X, -Y   where the window's top-left corner goes, in physical pixels of the desktop (default 300,300)
@@ -19,6 +19,8 @@ $f.Location = New-Object System.Drawing.Point($X, $Y); $f.Size = New-Object Syst
 $tb = New-Object System.Windows.Forms.TextBox; $tb.Location = '20,20'; $tb.Size = '500,30'; $f.Controls.Add($tb)
 $script:clicks = 0; $script:right = 0; $script:doubles = 0; $script:dragdx = 0; $script:wheel = 0
 $script:downx = 0
+$script:keys = New-Object System.Collections.ArrayList
+$tb.Add_KeyDown({ param($s, $e) [void]$script:keys.Add([int]$e.KeyValue) })
 $btn = New-Object System.Windows.Forms.Button; $btn.Text = 'click'; $btn.Location = '20,70'; $btn.Size = '120,40'
 $btn.Add_Click({ $script:clicks++ }); $f.Controls.Add($btn)
 
@@ -39,5 +41,5 @@ $p = $pad.PointToScreen((New-Object System.Drawing.Point(180, 80)))
 [Console]::WriteLine((@{ready = $true; bx = [int]$b.X; by = [int]$b.Y; px = [int]$p.X; py = [int]$p.Y} | ConvertTo-Json -Compress))
 $end = (Get-Date).AddSeconds(25)
 while ((Get-Date) -lt $end) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 20 }
-[Console]::WriteLine((@{text = $tb.Text; clicks = $script:clicks; right = $script:right; doubles = $script:doubles; dragdx = $script:dragdx; wheel = $script:wheel} | ConvertTo-Json -Compress))
+[Console]::WriteLine((@{text = $tb.Text; clicks = $script:clicks; right = $script:right; doubles = $script:doubles; dragdx = $script:dragdx; wheel = $script:wheel; keys = @($script:keys)} | ConvertTo-Json -Compress))
 $f.Close()

@@ -38,6 +38,12 @@ fn named_usage(k: NamedKey) -> u8 {
         NamedKey::Up => 0x52,
         NamedKey::NumLock => 0x53,
         NamedKey::Menu => 0x65,
+        // The Japanese keyboard's own keys. 半角/全角 shares the usage of the grave accent key (0x35),
+        // the others are the International keys 2, 4 and 5.
+        NamedKey::ZenkakuHankaku => 0x35,
+        NamedKey::KatakanaHiragana => 0x88,
+        NamedKey::Henkan => 0x8A,
+        NamedKey::Muhenkan => 0x8B,
     }
 }
 
@@ -456,6 +462,14 @@ mod tests {
             vec![(0, 0x04), (SHIFT, 0x1F), (0, 0x05)]
         );
         assert_eq!(text_taps(J, "日本"), Err('日'));
+    }
+
+    #[test]
+    fn the_japanese_keys_have_their_own_usages() {
+        assert_eq!(named_usage(NamedKey::ZenkakuHankaku), 0x35);
+        assert_eq!(named_usage(NamedKey::KatakanaHiragana), 0x88);
+        assert_eq!(named_usage(NamedKey::Henkan), 0x8A);
+        assert_eq!(named_usage(NamedKey::Muhenkan), 0x8B);
     }
 
     #[test]

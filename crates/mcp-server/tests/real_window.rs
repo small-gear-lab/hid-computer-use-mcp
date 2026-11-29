@@ -20,7 +20,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use computer_use_core::mock::{sample_monitors, MockCapture};
-use computer_use_core::{Error, HidSpace, InputBackend, Monitor, MouseButton, Point, Rect};
+use computer_use_core::{
+    Error, HidSpace, InputBackend, KeyCombo, Monitor, MouseButton, Point, Rect,
+};
 use computer_use_mcp::foreground::CommandWindows;
 use computer_use_mcp::safety::{SafeInput, SafetyPolicy, SystemClock, WindowRule};
 use hid_serial::{HidClient, HidInput};
@@ -126,6 +128,20 @@ fn exercise(safe: &SafeInput, window: TestWindow) {
     safe.type_text("HELLO")
         .expect("typing into the allowed window");
 
+    // The Japanese keyboard's own keys: 変換, 無変換, ひらがな, then 半角/全角 twice (the IME on and off
+    // again). The window records the key codes it receives. Only when the target treats the device as a
+    // Japanese keyboard (HID_JIS_KEYS=1, see docs/setup.md): otherwise Windows does not pass 変換,
+    // 無変換 and ひらがな on at all.
+    let jis_keys = std::env::var("HID_JIS_KEYS").as_deref() == Ok("1");
+    for key in ["henkan", "muhenkan", "hiragana", "zenkaku", "zenkaku"]
+        .into_iter()
+        .filter(|_| jis_keys)
+    {
+        safe.key(&key.parse::<KeyCombo>().unwrap())
+            .unwrap_or_else(|e| panic!("{key}: {e}"));
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
     // The pointer goes onto the button and clicks it.
     safe.mouse_move(window.button)
         .expect("moving into the allowed window");
@@ -191,6 +207,23 @@ fn exercise(safe: &SafeInput, window: TestWindow) {
         (190..=210).contains(&dragged),
         "the drag should be about 200 px to the right: {summary}"
     );
+    // The key codes Windows gives the Japanese keys (VK_CONVERT, VK_NONCONVERT, VK_KANA, VK_KANJI).
+    let keys: Vec<i64> = counted["keys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_i64().unwrap())
+        .collect();
+    if jis_keys {
+        for (code, name) in [
+            (0x1C, "VK_CONVERT"),
+            (0x1D, "VK_NONCONVERT"),
+            (0x15, "VK_KANA"),
+            (0x19, "VK_KANJI"),
+        ] {
+            assert!(keys.contains(&code), "{name} never arrived: {summary}");
+        }
+    }
     // Scrolling down is a negative wheel delta (120 per notch).
     assert!(
         counted["wheel"].as_i64().unwrap() < 0,

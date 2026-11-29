@@ -63,6 +63,14 @@ pub enum NamedKey {
     PrintScreen,
     Pause,
     Menu,
+    /// The Japanese keyboard's 半角/全角 key (switches the IME on and off).
+    ZenkakuHankaku,
+    /// The Japanese keyboard's 変換 key.
+    Henkan,
+    /// The Japanese keyboard's 無変換 key.
+    Muhenkan,
+    /// The Japanese keyboard's カタカナ/ひらがな key.
+    KatakanaHiragana,
 }
 
 const NAMED_KEYS: &[(&str, NamedKey)] = &[
@@ -87,6 +95,10 @@ const NAMED_KEYS: &[(&str, NamedKey)] = &[
     ("printscreen", NamedKey::PrintScreen),
     ("pause", NamedKey::Pause),
     ("menu", NamedKey::Menu),
+    ("zenkakuhankaku", NamedKey::ZenkakuHankaku),
+    ("henkan", NamedKey::Henkan),
+    ("muhenkan", NamedKey::Muhenkan),
+    ("katakanahiragana", NamedKey::KatakanaHiragana),
 ];
 
 const ALIASES: &[(&str, &str)] = &[
@@ -100,6 +112,13 @@ const ALIASES: &[(&str, &str)] = &[
     ("prtscr", "printscreen"),
     ("caps", "capslock"),
     ("bksp", "backspace"),
+    ("zenkaku", "zenkakuhankaku"),
+    ("hankaku", "zenkakuhankaku"),
+    ("hiragana", "katakanahiragana"),
+    ("katakana", "katakanahiragana"),
+    ("kana", "katakanahiragana"),
+    // The 英数 key sits where Caps Lock is; Shift with it is Caps Lock.
+    ("eisu", "capslock"),
 ];
 
 impl NamedKey {
@@ -271,6 +290,25 @@ mod tests {
         assert_eq!(parse("escape"), parse("esc"));
         assert_eq!(parse("pgdn"), parse("pagedown"));
         assert_eq!(parse("del"), parse("delete"));
+    }
+
+    #[test]
+    fn the_japanese_keyboard_keys() {
+        assert_eq!(
+            parse("zenkakuhankaku").key,
+            Key::Named(NamedKey::ZenkakuHankaku)
+        );
+        assert_eq!(parse("zenkaku"), parse("zenkakuhankaku"));
+        assert_eq!(parse("hankaku"), parse("zenkakuhankaku"));
+        assert_eq!(parse("henkan").key, Key::Named(NamedKey::Henkan));
+        assert_eq!(parse("muhenkan").key, Key::Named(NamedKey::Muhenkan));
+        assert_eq!(parse("hiragana"), parse("katakanahiragana"));
+        assert_eq!(parse("kana"), parse("katakanahiragana"));
+        // The 英数 key is the Caps Lock key of the Japanese keyboard.
+        assert_eq!(parse("eisu"), parse("capslock"));
+        // And they come back under their canonical names.
+        assert_eq!(parse("hankaku").to_string(), "zenkakuhankaku");
+        assert_eq!(parse("shift+henkan").to_string(), "shift+henkan");
     }
 
     #[test]

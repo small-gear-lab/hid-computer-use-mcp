@@ -42,6 +42,10 @@ fn named_code(k: NamedKey) -> u32 {
         NamedKey::PrintScreen => 99,
         NamedKey::Pause => 119,
         NamedKey::Menu => 127,
+        NamedKey::ZenkakuHankaku => 85,   // KEY_ZENKAKUHANKAKU
+        NamedKey::Henkan => 92,           // KEY_HENKAN
+        NamedKey::Muhenkan => 94,         // KEY_MUHENKAN
+        NamedKey::KatakanaHiragana => 93, // KEY_KATAKANAHIRAGANA
     }
 }
 
