@@ -14,6 +14,13 @@ description = "Firmware for the USB HID device (M5StickS3): CDC serial + HID key
 name = "hid-device-firmware"
 path = "src/bin/main.rs"
 
+# Bring-up check: lights the backlight and prints over USB-Serial/JTAG, to tell a board that does
+# not boot from firmware that does not boot. Only built with `--features debug-log`.
+[[bin]]
+name = "hello"
+path = "src/bin/hello.rs"
+required-features = ["debug-log"]
+
 [dependencies]
 # The device logic: protocol, handshake, emergency stop, HID reports. Tested on the host.
 hid-device-core = { path = "../crates/hid-device-core" }
@@ -28,6 +35,15 @@ embassy-futures = "0.1"
 embassy-usb = "0.6"
 static_cell = "2"
 heapless = "0.9"
+# Debug logging over USB-Serial/JTAG (see `debug-log`); not part of normal builds.
+# `jtag-serial` is chosen explicitly: `auto` waits for the USB host to be seen, so early boot
+# messages would go to the UART instead.
+esp-println = { version = "0.18", default-features = false, features = ["esp32s3", "jtag-serial", "critical-section"], optional = true }
+
+[features]
+# Prints the boot progress and panic messages to the USB-Serial/JTAG port, which stays alive
+# until the USB OTG driver takes the pins over. Read it with `espflash monitor`.
+debug-log = ["dep:esp-println"]
 
 [profile.dev]
 # Debug builds of the HAL are too slow for USB timing.

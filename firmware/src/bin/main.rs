@@ -43,10 +43,22 @@ use static_cell::StaticCell;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
+/// Boot progress, printed only with the `debug-log` feature (otherwise it compiles to nothing).
+macro_rules! trace {
+    ($($arg:tt)*) => {{
+        #[cfg(feature = "debug-log")]
+        esp_println::println!($($arg)*);
+    }};
+}
+
 #[panic_handler]
-fn panic(_: &core::panic::PanicInfo) -> ! {
+fn panic(info: &core::panic::PanicInfo) -> ! {
     // Nothing useful can be done with the USB stack in an unknown state. The host's next
     // command times out, and the device is released by being unplugged or reset.
+    #[cfg(feature = "debug-log")]
+    esp_println::println!("PANIC: {info}");
+    #[cfg(not(feature = "debug-log"))]
+    let _ = info;
     loop {}
 }
 
@@ -261,10 +273,13 @@ async fn button_task(key1: Input<'static>, key2: Input<'static>) -> ! {
 
 #[esp_rtos::main]
 async fn main(spawner: Spawner) -> ! {
+    trace!("boot: main started");
     let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+    trace!("boot: esp_hal::init done");
 
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
+    trace!("boot: esp_rtos::start done");
 
     // The buttons have external pull-ups, so no internal pull is needed.
     let input = InputConfig::default().with_pull(Pull::None);
@@ -274,6 +289,7 @@ async fn main(spawner: Spawner) -> ! {
     // Native USB on GPIO20 (D+) and GPIO19 (D-). The board is bus powered, so no VBUS sensing.
     static EP_OUT_BUFFER: StaticCell<[u8; 256]> = StaticCell::new();
     let ep_out_buffer = EP_OUT_BUFFER.init([0; 256]);
+    trace!("boot: about to take over the USB pins (the JTAG-serial log ends here)");
     let usb = Usb::new_fs(peripherals.USB_FS, peripherals.GPIO20, peripherals.GPIO19);
     let mut otg = OtgConfig::default();
     otg.vbus_detection = false;
