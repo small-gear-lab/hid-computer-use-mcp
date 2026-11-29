@@ -108,8 +108,9 @@ Two behaviours of the board that cost time:
 
 - After the power button was used to enter the download mode, the chip **stays** in it: a reset by
   `espflash` (or the DTR/RTS lines) boots into the download mode again (`boot:0x0
-  DOWNLOAD(USB/UART0)` in the ROM output). Unplug the cable and plug it in **without** touching
-  the button to boot the flashed firmware.
+  DOWNLOAD(USB/UART0)` in the ROM output). To boot the flashed firmware, click the power button
+  briefly (it resets out of the download mode), or unplug the cable and plug it in **without**
+  touching the button.
 - When the firmware is running normally and still shows the USB-Serial/JTAG port (303A:1001), flashing
   works without any button. Once the firmware owns the USB pins (VID 1209) that port is gone, and the
   download mode has to be entered by hand.
@@ -146,9 +147,12 @@ Tried on a real M5StickS3, Windows host:
 - **Entering the download mode** (needed when the port is gone, or the unit does not boot): unplug the
   cable, hold the **power button** (the small one at the lower left, see
   [m5sticks3-hardware.md](m5sticks3-hardware.md)), plug the cable in with the button held, and let go when
-  the green LED at the top edge blinks. Then 303A:1001 is back. Holding the button while the factory
-  firmware is running did nothing in our case; start from unplugged.
+  the green LED at the top edge blinks. Then 303A:1001 is back. Holding the power button while this
+  firmware is running works as well (2 s by default). An earlier note said that holding it while
+  the factory firmware ran did nothing; that was most likely KEY1, the large button on the front,
+  pressed in place of the power button (the small one at the lower left). Starting from unplugged is
+  the way that does not depend on what the running firmware does with the button.
 - To go back to the factory firmware: enter the download mode and run
   `espflash.exe write-bin 0 <factory backup>` (the whole 8 MB image taken with `read-flash`).
-- After flashing from the download mode, unplug the cable and plug it in without the button
-  (see above).
+- After flashing from the download mode, click the power button briefly (seen to boot the new
+  firmware), or unplug the cable and plug it in without the button (see above).

@@ -46,10 +46,20 @@ firmware reads.
 - The M5PM1 enables the 3.3 V rails by default (`DCDC_3V3_EN` and `LDO_3V3_EN` high) and leaves
   the 5 V output off (`DCDC_5V_EN` low). The firmware therefore does not have to initialise the
   M5PM1 to keep the SoC and the buttons powered.
-- Its software watchdog (`WDT_CNT`, register 0x0A) is disabled by default (0), so a firmware
-  that never touches I²C is not reset. The datasheet's revision history says the default was
-  changed to disabled; read on a unit (with a throwaway build that drew the register on the
-  screen) after a fresh power-up it was 0.
+- Its software watchdog (`WDT_CNT`, register 0x0A, a countdown in seconds, 0 = off; writing 0xA5 to
+  `WDT_KEY`, 0x0B, reloads it) is off after power-up, so a firmware that never touches I²C is not
+  reset. The datasheet's revision history says the default was changed to disabled; read on a unit
+  (with a throwaway build that drew the register on the screen) after a fresh power-up it was 0.
+- **This firmware starts the watchdog** at 10 s. The screen task feeds it every 200 ms, but only while
+  the button task, and the serial task when a host is connected, keep going round their loops
+  (`hid_device_core::watchdog`; a counter that stands still for 5 s means a stuck task). A task that
+  hangs gets the device reset a few seconds later: USB is enumerated anew and the host lets go of every
+  key and button, which a hung firmware cannot do itself. Entering the download mode stops the
+  watchdog (datasheet), so flashing is not interrupted. The datasheet counts the watchdog reset as
+  a reset like the button's (the chip's GPIO and power registers go back to their defaults, which
+  the firmware sets again at start-up).
+  Seen on a unit with a build that stopped feeding on purpose after 30 s: the device went away from
+  the USB bus and came back about 40 s after it started (30 s and the 10 s countdown).
 - The power button (`PWR_BTN`, its own switch S1) is handled by the M5PM1 (single click, double
   click, long press), not by the firmware. It is **not** KEY1, so using KEY1 and KEY2 as the
   emergency stop and resume buttons does not interfere with it.
@@ -75,10 +85,17 @@ grid of the Hat2 connector** (the end away from the USB-C port); the screen may 
 The M5PM1 decides what a long press does: `BTN_CFG` (0x49) has `DL_LOCK` (bit 7, 1 disables
 download mode) and `LONG` (bits 4:3, long press = 1/2/3/4 s, default 2 s); the register is reset
 to 0x2A by default (download mode enabled, long press 2 s). Firmware that is already running may
-have changed these or may be using the button, so on a unit that was running the factory UiFlow2
-firmware **holding the button while it runs may do nothing**; start from the powered-off state
-(double-click to power off, unplug, then hold the button while plugging in). The M5PM1 can also
+have changed these or may be using the button, so starting from the powered-off state (double-click to
+power off, unplug, then hold the button while plugging in) is the way that does not depend on it. An
+earlier version of this note said that holding the button while the factory firmware ran did nothing;
+that was most likely KEY1 pressed in place of the power button. The M5PM1 can also
 be told to enter download mode over I2C (`CMD` = 11 in the command register).
+
+This firmware leaves `BTN_CFG` alone, so with it the button keeps those defaults: holding it for the
+long-press time enters the download mode while the firmware is running (reported on the units), and a
+**short click resets the device** (the datasheet's `SINGLE_RESET_DIS` bit is 0 by default). The click
+also leaves the download mode into the firmware that was just flashed (seen on a unit), so the cable
+does not have to be unplugged.
 
 ## The screen and the battery (measured on a unit)
 
