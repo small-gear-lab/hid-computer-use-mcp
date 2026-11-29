@@ -1,77 +1,100 @@
-//! A test with a real device on a real Windows desktop: input reaches the window the allow list
-//! names and is refused while another window has the focus. It needs the USB HID device, `input.exe`
-//! and PowerShell, and it types into a throw-away window, so it is ignored by default:
+//! Tests with a real device on a real Windows desktop: input reaches the window the allow list names
+//! and is refused while another window has the focus. They need the USB HID device, `input.exe` and
+//! PowerShell, and they type into and click on a throw-away window, so they are ignored by default:
 //!
 //! ```text
 //! HID_SERIAL_PORT=COM5 INPUT_EXE=C:\path\to\input.exe cargo test -p computer-use-mcp --test real_window -- --ignored --nocapture
 //! ```
 //!
-//! `HELLO` is typed, and the pointer is moved onto the window's button and clicks it once; both only
-//! while the allow list accepts the foreground window.
+//! The first test assumes the device's range is the primary monitor's; with the `drivers/mousevdesk`
+//! filter installed set `HID_SPACE=virtual_desktop` and `CAPTURE_EXE`. The second test puts the window on a monitor that is not the primary one; it also needs the
+//! `drivers/mousevdesk` filter and `CAPTURE_EXE`. `HELLO` is typed, and the pointer is moved onto the
+//! window's button and clicks it once; both only while the allow list accepts the foreground window.
 
 #![cfg(windows)]
 
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::io::{BufRead, BufReader, Lines, Write};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
 use computer_use_core::mock::{sample_monitors, MockCapture};
-use computer_use_core::{Error, HidSpace, InputBackend, MouseButton, Point};
+use computer_use_core::{Error, HidSpace, InputBackend, Monitor, MouseButton, Point, Rect};
 use computer_use_mcp::foreground::CommandWindows;
 use computer_use_mcp::safety::{SafeInput, SafetyPolicy, SystemClock, WindowRule};
 use hid_serial::{HidClient, HidInput};
 
 const WINDOW_SCRIPT: &str = include_str!("../../../scripts/hid-test-window.ps1");
 
-#[test]
-#[ignore = "needs the USB HID device, input.exe and PowerShell (set HID_SERIAL_PORT and INPUT_EXE)"]
-fn input_reaches_only_the_allowed_window() {
-    let port = std::env::var("HID_SERIAL_PORT").expect("set HID_SERIAL_PORT");
-    let input_exe = std::env::var("INPUT_EXE").expect("set INPUT_EXE");
+/// The throw-away window, started where `origin` says (physical pixels), and the position of its button.
+struct TestWindow {
+    child: Child,
+    lines: Lines<BufReader<ChildStdout>>,
+    dir: std::path::PathBuf,
+    button: Point,
+}
 
-    // The script goes to a temporary directory: PowerShell will not run a script from a network path.
-    let dir = std::env::temp_dir().join(format!("hid-test-window-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let script = dir.join("hid-test-window.ps1");
-    std::fs::File::create(&script)
-        .and_then(|mut f| f.write_all(WINDOW_SCRIPT.as_bytes()))
-        .unwrap();
-
-    let mut window = Command::new("powershell.exe")
-        .args(["-NoProfile", "-File"])
-        .arg(&script)
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("start PowerShell");
-    let mut lines = BufReader::new(window.stdout.take().unwrap()).lines();
-    // Anything before the "ready" line is noise of PowerShell's; skip it.
-    let ready = loop {
-        let line = lines
-            .next()
-            .expect("the window never said it was ready")
+impl TestWindow {
+    fn start(origin: Point) -> Self {
+        // The script goes to a temporary directory: PowerShell will not run a script from a network path.
+        let dir = std::env::temp_dir().join(format!("hid-test-window-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("hid-test-window.ps1");
+        std::fs::File::create(&script)
+            .and_then(|mut f| f.write_all(WINDOW_SCRIPT.as_bytes()))
             .unwrap();
-        if line.contains("ready") {
-            break line;
-        }
-    };
-    let field = |name: &str| -> i32 {
-        let rest = &ready[ready.find(name).expect(name) + name.len()..];
-        let digits: String = rest
-            .trim_start_matches(|c: char| !c.is_ascii_digit() && c != '-')
-            .chars()
-            .take_while(|c| c.is_ascii_digit() || *c == '-')
-            .collect();
-        digits.parse().expect(name)
-    };
-    let (bx, by) = (field("\"bx\""), field("\"by\""));
-    std::thread::sleep(Duration::from_millis(800));
 
-    let device = HidInput::new(
-        HidClient::serial(port),
-        Arc::new(MockCapture::new(sample_monitors())),
-        HidSpace::Primary,
-    );
+        let mut child = Command::new("powershell.exe")
+            .args(["-NoProfile", "-File"])
+            .arg(&script)
+            .arg(format!("-X:{}", origin.x))
+            .arg(format!("-Y:{}", origin.y))
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start PowerShell");
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        // Anything before the "ready" line is noise of PowerShell's; skip it.
+        let ready = loop {
+            let line = lines
+                .next()
+                .expect("the window never said it was ready")
+                .unwrap();
+            if line.contains("ready") {
+                break line;
+            }
+        };
+        let field = |name: &str| -> i32 {
+            let rest = &ready[ready.find(name).expect(name) + name.len()..];
+            let digits: String = rest
+                .trim_start_matches(|c: char| !c.is_ascii_digit() && c != '-')
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '-')
+                .collect();
+            digits.parse().expect(name)
+        };
+        let button = Point {
+            x: field("\"bx\""),
+            y: field("\"by\""),
+        };
+        std::thread::sleep(Duration::from_millis(800));
+        TestWindow {
+            child,
+            lines,
+            dir,
+            button,
+        }
+    }
+
+    /// Waits for the window's summary line and cleans up.
+    fn summary(mut self) -> String {
+        let summary = self.lines.next().expect("the window's summary").unwrap();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+        summary
+    }
+}
+
+fn safe_input(device: HidInput, input_exe: String) -> SafeInput {
     let policy = SafetyPolicy {
         allow_windows: vec![WindowRule {
             exe: None,
@@ -81,19 +104,22 @@ fn input_reaches_only_the_allowed_window() {
         max_per_minute: 0,
         ..SafetyPolicy::default()
     };
-    let safe = SafeInput::new(Arc::new(device), policy, Arc::new(SystemClock::default()))
+    SafeInput::new(Arc::new(device), policy, Arc::new(SystemClock::default()))
         .unwrap()
         .with_window_source(Arc::new(CommandWindows::new(vec![
             input_exe,
             "foreground".into(),
-        ])));
+        ])))
+}
 
+/// Types into the allowed window, clicks its button, then shows that Notepad in front is refused.
+fn exercise(safe: &SafeInput, window: TestWindow) {
     // The test window has the focus: this goes through.
     safe.type_text("HELLO")
         .expect("typing into the allowed window");
 
-    // The pointer goes onto the button (the window sits on the primary monitor) and clicks it.
-    safe.mouse_move(Point { x: bx, y: by })
+    // The pointer goes onto the button and clicks it.
+    safe.mouse_move(window.button)
         .expect("moving into the allowed window");
     safe.mouse_click(MouseButton::Left, 1)
         .expect("clicking in the allowed window");
@@ -113,10 +139,90 @@ fn input_reaches_only_the_allowed_window() {
     }
 
     // What the text box holds at the end: what was typed while it was allowed, and nothing else.
-    let summary = lines.next().expect("the window's summary").unwrap();
-    let _ = window.wait();
-    let _ = std::fs::remove_dir_all(&dir);
+    let summary = window.summary();
     assert!(summary.contains("HELLO"), "{summary}");
     assert!(!summary.contains("NOPE"), "{summary}");
     assert!(summary.contains("\"clicks\":1"), "{summary}");
+}
+
+#[test]
+#[ignore = "needs the USB HID device, input.exe and PowerShell (set HID_SERIAL_PORT and INPUT_EXE)"]
+fn input_reaches_only_the_allowed_window() {
+    let port = std::env::var("HID_SERIAL_PORT").expect("set HID_SERIAL_PORT");
+    let input_exe = std::env::var("INPUT_EXE").expect("set INPUT_EXE");
+
+    // With the mousevdesk filter installed the device's range spans the whole virtual desktop, so the
+    // position has to be worked out for that: set HID_SPACE=virtual_desktop (and CAPTURE_EXE, for the
+    // real monitor layout). Without the filter the range is the primary monitor's.
+    let (monitors, space) = match std::env::var("HID_SPACE").as_deref() {
+        Ok("virtual_desktop") => (
+            monitors(&std::env::var("CAPTURE_EXE").expect("set CAPTURE_EXE")),
+            HidSpace::VirtualDesktop,
+        ),
+        _ => (sample_monitors(), HidSpace::Primary),
+    };
+    let window = TestWindow::start(Point { x: 300, y: 300 });
+    let device = HidInput::new(
+        HidClient::serial(port),
+        Arc::new(MockCapture::new(monitors)),
+        space,
+    );
+    exercise(&safe_input(device, input_exe), window);
+}
+
+#[test]
+#[ignore = "needs the USB HID device with the mousevdesk driver, two monitors, input.exe, capture.exe and PowerShell"]
+fn input_reaches_a_window_on_the_secondary_monitor() {
+    let port = std::env::var("HID_SERIAL_PORT").expect("set HID_SERIAL_PORT");
+    let input_exe = std::env::var("INPUT_EXE").expect("set INPUT_EXE");
+    let capture_exe = std::env::var("CAPTURE_EXE").expect("set CAPTURE_EXE");
+
+    let monitors = monitors(&capture_exe);
+    let secondary = monitors
+        .iter()
+        .find(|m| !m.primary)
+        .expect("this test needs a second monitor");
+    let window = TestWindow::start(Point {
+        x: secondary.rect.x + 300,
+        y: secondary.rect.y + 300,
+    });
+    assert!(
+        window.button.x >= secondary.rect.x
+            && window.button.x < secondary.rect.x + secondary.rect.width as i32,
+        "the window did not open on the secondary monitor: {:?}",
+        window.button
+    );
+    let device = HidInput::new(
+        HidClient::serial(port),
+        Arc::new(MockCapture::new(monitors.clone())),
+        HidSpace::VirtualDesktop,
+    );
+    exercise(&safe_input(device, input_exe), window);
+}
+
+fn monitors(capture_exe: &str) -> Vec<Monitor> {
+    let out = Command::new(capture_exe)
+        .arg("--list")
+        .output()
+        .expect("capture.exe --list");
+    let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|m| {
+            let n = |k: &str| m[k].as_i64().unwrap() as i32;
+            Monitor {
+                index: n("index") as usize,
+                name: m["name"].as_str().unwrap().to_string(),
+                rect: Rect {
+                    x: n("x"),
+                    y: n("y"),
+                    width: n("width") as u32,
+                    height: n("height") as u32,
+                },
+                scale_factor: m["scale_factor"].as_f64().unwrap(),
+                primary: m["primary"].as_bool().unwrap(),
+            }
+        })
+        .collect()
 }

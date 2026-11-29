@@ -51,6 +51,10 @@ After `-Remove`, plug the device in again and check that the filter is gone from
 (`Get-PnpDeviceProperty -InstanceId <id> -KeyName DEVPKEY_Device_UpperFilters`); run `-Remove` while
 the device is plugged in.
 
+**With the filter installed, set `hid_space = "virtual_desktop"` in the profile.** The device's range
+no longer is the primary monitor's, so a profile that still says `primary` puts clicks in the wrong
+place (a test that clicked a button with `primary` missed it).
+
 ## Verify
 
 With the driver installed and `hid_space = "virtual_desktop"`, a position on any monitor is reached
