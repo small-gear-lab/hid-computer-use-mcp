@@ -17,7 +17,7 @@
 use std::io::{BufRead, BufReader, Lines, Write};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use computer_use_core::mock::{sample_monitors, MockCapture};
 use computer_use_core::{
@@ -148,10 +148,28 @@ fn notepad_pids() -> Vec<u32> {
 
 /// Closes the Notepad windows that were not there in `before`. Windows 11's Notepad keeps running
 /// after the `notepad.exe` that started it has been killed, so the window has to be closed by its own
-/// process; one the person had open already is left alone.
+/// process; one the person had open already is left alone. The close is asked for first (an empty
+/// untitled tab then leaves nothing behind) and forced only if the process is still there after a few
+/// seconds: a force-killed Notepad keeps its session on disk and opens those windows again, empty ones
+/// and typed text included, the next time it starts (four stacked windows once came from that).
 fn close_notepads_opened_since(before: &[u32]) {
     std::thread::sleep(Duration::from_millis(500));
-    for pid in notepad_pids().into_iter().filter(|p| !before.contains(p)) {
+    let ours = || -> Vec<u32> {
+        notepad_pids()
+            .into_iter()
+            .filter(|p| !before.contains(p))
+            .collect()
+    };
+    for pid in ours() {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string()])
+            .output();
+    }
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end && !ours().is_empty() {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    for pid in ours() {
         let _ = Command::new("taskkill")
             .args(["/PID", &pid.to_string(), "/F"])
             .output();
