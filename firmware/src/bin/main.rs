@@ -40,8 +40,8 @@ use hid_device_core::buttons::{ButtonAction, StopButtons};
 use hid_device_core::display::{PIXELS, Power, Status};
 use hid_device_core::program::{Program, Recorder, Step};
 use hid_device_core::report::{
-    KEYBOARD_DESCRIPTOR, KEYBOARD_REPORT_LEN, MOUSE_DESCRIPTOR, MOUSE_REPORT_LEN,
-    REL_MOUSE_DESCRIPTOR, REL_MOUSE_REPORT_LEN,
+    KEYBOARD_DESCRIPTOR, KEYBOARD_REPORT_LEN, MOUSE_REPORT_ID, POINTER_DESCRIPTOR,
+    POINTER_REPORT_MAX, REL_MOUSE_REPORT_ID,
 };
 use hid_device_core::{Device, HidReports, Line, LineReader, Reply};
 use static_cell::StaticCell;
@@ -65,11 +65,17 @@ macro_rules! trace {
 fn panic(info: &core::panic::PanicInfo) -> ! {
     // Nothing useful can be done with the USB stack in an unknown state. The host's next
     // command times out, and the device is released by being unplugged or reset.
+    // With `debug-log` the message is repeated, so a reader that connects later still gets it.
     #[cfg(feature = "debug-log")]
-    esp_println::println!("PANIC: {info}");
+    loop {
+        esp_println::println!("PANIC: {info}");
+        esp_hal::delay::Delay::new().delay_millis(500);
+    }
     #[cfg(not(feature = "debug-log"))]
-    let _ = info;
-    loop {}
+    {
+        let _ = info;
+        loop {}
+    }
 }
 
 const FIRMWARE: &str = env!("CARGO_PKG_VERSION");
@@ -81,8 +87,10 @@ const USB_PID: u16 = 0x0001;
 
 type UsbDriver = Driver<'static>;
 type KeyboardWriter = HidWriter<'static, UsbDriver, KEYBOARD_REPORT_LEN>;
-type MouseWriter = HidWriter<'static, UsbDriver, MOUSE_REPORT_LEN>;
-type RelMouseWriter = HidWriter<'static, UsbDriver, REL_MOUSE_REPORT_LEN>;
+/// The pointer interface: the absolute and the relative mouse share this one endpoint (their
+/// reports start with a report ID), because the ESP32-S3's USB core does not have enough endpoints
+/// for one each (the fifth IN endpoint was never polled).
+type PointerWriter = HidWriter<'static, UsbDriver, POINTER_REPORT_MAX>;
 
 /// The device logic and the report recorder it drives. Locked only for the short, synchronous
 /// work of handling a line; playing a program happens outside the lock.
@@ -96,8 +104,7 @@ static CORE: Mutex<CriticalSectionRawMutex, Option<Core>> = Mutex::new(None);
 /// The HID endpoints. Whoever plays a program holds this for the duration.
 struct Writers {
     keyboard: KeyboardWriter,
-    mouse: MouseWriter,
-    rel_mouse: RelMouseWriter,
+    pointer: PointerWriter,
 }
 
 static WRITERS: Mutex<CriticalSectionRawMutex, Option<Writers>> = Mutex::new(None);
@@ -119,25 +126,62 @@ fn now_ms() -> u64 {
     Instant::now().as_millis()
 }
 
+/// How long a HID report may wait to be taken by the host. A report is taken at the endpoint's next
+/// poll, a few milliseconds away; an endpoint the host does not poll would otherwise hold a write
+/// (and with it the whole CDC task, so the device would stop answering) for ever.
+const REPORT_TIMEOUT: Duration = Duration::from_millis(200);
+
+/// Writes one HID report with a time limit (`REPORT_TIMEOUT`). `false` if the host did not take it.
+/// A macro, because the three writers are different types with the same `write`.
+macro_rules! write_report {
+    ($name:expr, $writer:expr, $report:expr) => {{
+        match embassy_time::with_timeout(REPORT_TIMEOUT, $writer.write($report)).await {
+            Ok(Ok(())) => true,
+            Ok(Err(_e)) => {
+                trace!("hid: {} write failed: {:?}", $name, _e);
+                false
+            }
+            Err(_) => {
+                trace!(
+                    "hid: {} write timed out (the host is not polling it)",
+                    $name
+                );
+                false
+            }
+        }
+    }};
+}
+
 /// Plays a recorded program on the HID endpoints. While stopped, only the steps that release
-/// things are played (see `Program::next_step`).
+/// things are played (see `Program::next_step`). A report the host does not take within
+/// `REPORT_TIMEOUT` ends the program.
 async fn play(mut program: Program) {
     let mut guard = WRITERS.lock().await;
     let Some(writers) = guard.as_mut() else {
         return;
     };
     while let Some(step) = program.next_step(STOPPED.load(Ordering::SeqCst)) {
-        match step {
-            Step::Keyboard(report) => {
-                let _ = writers.keyboard.write(&report).await;
-            }
+        let taken = match step {
+            Step::Keyboard(report) => write_report!("keyboard", writers.keyboard, &report),
             Step::Mouse(report) => {
-                let _ = writers.mouse.write(&report).await;
+                let mut out = [0u8; POINTER_REPORT_MAX];
+                out[0] = MOUSE_REPORT_ID;
+                out[1..1 + report.len()].copy_from_slice(&report);
+                write_report!("mouse", writers.pointer, &out[..1 + report.len()])
             }
             Step::RelMouse(report) => {
-                let _ = writers.rel_mouse.write(&report).await;
+                let mut out = [0u8; POINTER_REPORT_MAX];
+                out[0] = REL_MOUSE_REPORT_ID;
+                out[1..1 + report.len()].copy_from_slice(&report);
+                write_report!("relative mouse", writers.pointer, &out[..1 + report.len()])
             }
-            Step::Wait(ms) => Timer::after_millis(ms as u64).await,
+            Step::Wait(ms) => {
+                Timer::after_millis(ms as u64).await;
+                true
+            }
+        };
+        if !taken {
+            break;
         }
     }
 }
@@ -392,32 +436,17 @@ async fn main(spawner: Spawner) -> ! {
         },
     );
 
-    // Interface 4: absolute mouse. Not a boot device: the boot protocol is relative only.
-    static MOUSE_STATE: StaticCell<HidState<'static>> = StaticCell::new();
-    let mouse: MouseWriter = HidWriter::new(
+    // Interface 4: the pointer, an absolute mouse (report ID 1) and a relative mouse (report ID 2) in
+    // one interface. Not a boot device: the boot protocol is relative only.
+    static POINTER_STATE: StaticCell<HidState<'static>> = StaticCell::new();
+    let pointer: PointerWriter = HidWriter::new(
         &mut builder,
-        MOUSE_STATE.init(HidState::new()),
+        POINTER_STATE.init(HidState::new()),
         HidConfig {
-            report_descriptor: MOUSE_DESCRIPTOR,
+            report_descriptor: &POINTER_DESCRIPTOR,
             request_handler: None,
             poll_ms: 5,
-            max_packet_size: MOUSE_REPORT_LEN as u16,
-            hid_subclass: HidSubclass::No,
-            hid_boot_protocol: HidBootProtocol::None,
-        },
-    );
-
-    // Interface 5: a plain relative mouse, which unlike the absolute one is not tied to the primary
-    // monitor (the pointer can cross onto the others). It is a boot-protocol-free mouse too.
-    static REL_MOUSE_STATE: StaticCell<HidState<'static>> = StaticCell::new();
-    let rel_mouse: RelMouseWriter = HidWriter::new(
-        &mut builder,
-        REL_MOUSE_STATE.init(HidState::new()),
-        HidConfig {
-            report_descriptor: REL_MOUSE_DESCRIPTOR,
-            request_handler: None,
-            poll_ms: 5,
-            max_packet_size: REL_MOUSE_REPORT_LEN as u16,
+            max_packet_size: POINTER_REPORT_MAX as u16,
             hid_subclass: HidSubclass::No,
             hid_boot_protocol: HidBootProtocol::None,
         },
@@ -429,11 +458,7 @@ async fn main(spawner: Spawner) -> ! {
         device: Device::new(FIRMWARE, DEVICE),
         reports: HidReports::new(Recorder::new()),
     });
-    *WRITERS.lock().await = Some(Writers {
-        keyboard,
-        mouse,
-        rel_mouse,
-    });
+    *WRITERS.lock().await = Some(Writers { keyboard, pointer });
 
     let (sender, receiver) = cdc.split();
     spawner.spawn(usb_task(usb_device).unwrap());
