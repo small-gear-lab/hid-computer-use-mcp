@@ -7,6 +7,8 @@
 #![cfg_attr(not(test), no_std)]
 
 mod line;
+pub mod report;
+mod reports;
 mod request;
 
 use core::fmt::Write;
@@ -14,6 +16,7 @@ use core::fmt::Write;
 use heapless::String;
 
 pub use line::{Line, LineReader, MAX_LINE_BYTES};
+pub use reports::{HidReports, UsbOut, GAP_MS, HOLD_MS, MODIFIER_LEAD_MS};
 use request::{parse, Command, Parsed};
 
 pub const PROTOCOL_VERSION: u32 = 1;
