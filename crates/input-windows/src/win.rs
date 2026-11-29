@@ -10,6 +10,7 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
+use windows_sys::Win32::UI::Input::Ime::ImmGetDefaultIMEWnd;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
     KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC,
@@ -19,8 +20,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN,
+    GetWindowThreadProcessId, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SM_CXVIRTUALSCREEN,
+    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WM_IME_CONTROL,
 };
 
 use crate::plan::Event;
@@ -169,6 +170,51 @@ pub fn foreground() -> Option<Foreground> {
             pid,
             path: process_path(pid),
             title,
+        })
+    }
+}
+
+/// The input method editor's state for the window that has the keyboard focus.
+pub struct Ime {
+    /// The IME is on (typing makes Japanese, not Latin letters).
+    pub open: bool,
+    /// The IME's conversion mode bits (`IME_CMODE_*`: 0x1 native, 0x2 katakana, 0x8 full shape, ...).
+    pub conversion: u32,
+}
+
+/// `WM_IME_CONTROL` requests (`IMC_*`).
+const IMC_GETCONVERSIONMODE: usize = 0x0001;
+const IMC_GETOPENSTATUS: usize = 0x0005;
+
+/// The IME state of the foreground window, asked of the window's default IME window, which works from
+/// another process. `None` when there is no foreground window, it has no IME, or the IME does not answer
+/// (some modern apps keep their own state and leave this window silent).
+pub fn ime() -> Option<Ime> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return None;
+        }
+        let ime_window = ImmGetDefaultIMEWnd(hwnd);
+        if ime_window.is_null() {
+            return None;
+        }
+        let ask = |request: usize| -> Option<usize> {
+            let mut answer = 0usize;
+            let sent = SendMessageTimeoutW(
+                ime_window,
+                WM_IME_CONTROL,
+                request,
+                0,
+                SMTO_ABORTIFHUNG,
+                300,
+                &mut answer,
+            );
+            (sent != 0).then_some(answer)
+        };
+        Some(Ime {
+            open: ask(IMC_GETOPENSTATUS)? != 0,
+            conversion: ask(IMC_GETCONVERSIONMODE)? as u32,
         })
     }
 }

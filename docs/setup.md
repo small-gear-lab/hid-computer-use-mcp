@@ -154,10 +154,13 @@ pointer range is mapped onto (`hid_space`).
    `LayerDriver JPN` = `kbd106.dll`, `OverrideKeyboardIdentifier` = `PCAT_106KEY`,
    `OverrideKeyboardType` = 7, `OverrideKeyboardSubtype` = 2) are the documented way to say "Japanese
    106/109-key keyboard", and they apply to every keyboard of that machine. The real device test
-   checks that the keys arrive with `HID_JIS_KEYS=1`. On a unit, 変換, 無変換, ひらがな and 半角/全角
-   all arrived (the window saw them as key code 229, the IME's own). One thing to know when driving a
-   window with them: while the IME is on, the next mouse click on a window was not delivered in the
-   test window, so switch the IME back off (半角/全角) before clicking.
+   checks that the keys arrive with `HID_JIS_KEYS=1`. On a unit, all four keys arrived (the window saw them as key code 229, the IME's own). What
+   they do to the IME: 無変換 and ひらがな changed its conversion mode (what it types) and left it
+   off; 半角/全角 toggles it on and off (the first press after ひらがな did nothing). So the IME's
+   state is to be read, not assumed: `input.exe ime` prints `{"open":true,"conversion":9}` for the
+   window that has the focus (or `null` if it cannot be read), and the real device test uses it to
+   switch the IME on and off again. In the test window, a click after a key sequence that left the IME on
+   was not counted, and after one that left it off it was.
 
 Where the server runs on a different machine from the target, the serial port has to be reachable
 from the server. From WSL2 that needs `usbipd` (or run the server on Windows); the device itself

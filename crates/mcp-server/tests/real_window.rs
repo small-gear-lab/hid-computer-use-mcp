@@ -122,6 +122,17 @@ fn safe_input(device: HidInput, input_exe: String) -> SafeInput {
         ])))
 }
 
+/// Whether the IME of the window that has the focus is on (`input.exe ime`); `None` if it cannot be read.
+fn ime_open() -> Option<bool> {
+    let exe = std::env::var("INPUT_EXE").expect("INPUT_EXE names input.exe");
+    let out = Command::new(exe)
+        .arg("ime")
+        .output()
+        .expect("input.exe ime");
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    json["open"].as_bool()
+}
+
 /// The process IDs of the Notepad windows that are open now.
 fn notepad_pids() -> Vec<u32> {
     let out = Command::new("tasklist")
@@ -147,28 +158,55 @@ fn close_notepads_opened_since(before: &[u32]) {
     }
 }
 
+/// Gets the IME of the focused window on or off, whatever it was: 半角/全角 only toggles it, so the state is
+/// read after each press and the key is pressed again until it is the wanted one (at most three times: on
+/// the unit the first press after ひらがな did nothing). `false` if it never got there or cannot be read.
+fn set_ime(safe: &SafeInput, want: bool) -> bool {
+    let zenkaku: KeyCombo = "zenkaku".parse().unwrap();
+    for _ in 0..3 {
+        match ime_open() {
+            Some(now) if now == want => return true,
+            Some(_) => {
+                safe.key(&zenkaku).expect("半角/全角");
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            None => return false,
+        }
+    }
+    ime_open() == Some(want)
+}
+
 /// Types into the allowed window, clicks its button, then shows that Notepad in front is refused.
 fn exercise(safe: &SafeInput, window: TestWindow) {
     // The test window has the focus: this goes through.
     safe.type_text("HELLO")
         .expect("typing into the allowed window");
 
-    // The Japanese keyboard's own keys: 変換, 無変換, ひらがな (which turns the IME on), then 半角/全角
-    // three times (off, on, off), so the IME ends up off as it started. That matters: with the IME left on
-    // the window did not count its next click (clicks:0, whatever the wait before it). The window records
-    // the key codes it receives. Only when the target treats the device as a Japanese keyboard
-    // (HID_JIS_KEYS=1, see docs/setup.md): otherwise Windows does not pass 変換, 無変換 and ひらがな on
-    // at all.
+    // The Japanese keyboard's own keys, only when the target treats the device as a Japanese keyboard
+    // (HID_JIS_KEYS=1, see docs/setup.md): otherwise Windows does not pass 変換, 無変換 and ひらがな on at
+    // all. The window records the key codes it receives. On the unit, 無変換 and ひらがな changed the IME's
+    // conversion mode (what it types) and left its on/off state alone, and 半角/全角 toggles the on/off
+    // state; so that is not assumed but read (`input.exe ime`): the IME is switched on and then off again,
+    // by whatever number of presses that takes. It ends off, as the window needs: when the key sequence
+    // used to end with the IME on, the window did not count the next click (clicks:0).
     let jis_keys = std::env::var("HID_JIS_KEYS").as_deref() == Ok("1");
-    for key in [
-        "henkan", "muhenkan", "hiragana", "zenkaku", "zenkaku", "zenkaku",
-    ]
-    .into_iter()
-    .filter(|_| jis_keys)
-    {
-        safe.key(&key.parse::<KeyCombo>().unwrap())
-            .unwrap_or_else(|e| panic!("{key}: {e}"));
-        std::thread::sleep(Duration::from_millis(200));
+    if jis_keys {
+        eprintln!("the IME before the keys: {:?}", ime_open());
+        for key in ["henkan", "muhenkan", "hiragana"] {
+            safe.key(&key.parse::<KeyCombo>().unwrap())
+                .unwrap_or_else(|e| panic!("{key}: {e}"));
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        // `None` (the IME cannot be read, an app that keeps its own state): the key codes below are the check.
+        for want in [true, false] {
+            if ime_open().is_some() {
+                assert!(
+                    set_ime(safe, want),
+                    "the IME did not go {}",
+                    if want { "on" } else { "off" }
+                );
+            }
+        }
     }
 
     // The pointer goes onto the button and clicks it.
@@ -240,7 +278,7 @@ fn exercise(safe: &SafeInput, window: TestWindow) {
     );
     // The Japanese keys: Windows (and the IME, which turns some of them into VK_PROCESSKEY, 229) decides
     // which key codes the text box sees, so only count the key events: HELLO makes 10 (Shift and the
-    // letter, five times) and each of the Japanese keys one more (at least five). The codes are printed.
+    // letter, five times) and each of the Japanese keys one more (at least four). The codes are printed.
     let keys: Vec<i64> = counted["keys"]
         .as_array()
         .unwrap()
@@ -250,7 +288,7 @@ fn exercise(safe: &SafeInput, window: TestWindow) {
     eprintln!("key codes the text box saw: {keys:?}");
     if jis_keys {
         assert!(
-            keys.len() >= 10 + 5,
+            keys.len() >= 10 + 4,
             "the Japanese keys did not all arrive: {summary}"
         );
     }
