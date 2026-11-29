@@ -6,7 +6,8 @@
 //! HID_SERIAL_PORT=COM5 INPUT_EXE=C:\path\to\input.exe cargo test -p computer-use-mcp --test real_window -- --ignored --nocapture
 //! ```
 //!
-//! Only the keyboard is used (no pointer), and only `HELLO` is typed.
+//! `HELLO` is typed, and the pointer is moved onto the window's button and clicks it once; both only
+//! while the allow list accepts the foreground window.
 
 #![cfg(windows)]
 
@@ -16,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use computer_use_core::mock::{sample_monitors, MockCapture};
-use computer_use_core::{Error, HidSpace, InputBackend};
+use computer_use_core::{Error, HidSpace, InputBackend, MouseButton, Point};
 use computer_use_mcp::foreground::CommandWindows;
 use computer_use_mcp::safety::{SafeInput, SafetyPolicy, SystemClock, WindowRule};
 use hid_serial::{HidClient, HidInput};
@@ -45,15 +46,25 @@ fn input_reaches_only_the_allowed_window() {
         .expect("start PowerShell");
     let mut lines = BufReader::new(window.stdout.take().unwrap()).lines();
     // Anything before the "ready" line is noise of PowerShell's; skip it.
-    loop {
+    let ready = loop {
         let line = lines
             .next()
             .expect("the window never said it was ready")
             .unwrap();
         if line.contains("ready") {
-            break;
+            break line;
         }
-    }
+    };
+    let field = |name: &str| -> i32 {
+        let rest = &ready[ready.find(name).expect(name) + name.len()..];
+        let digits: String = rest
+            .trim_start_matches(|c: char| !c.is_ascii_digit() && c != '-')
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '-')
+            .collect();
+        digits.parse().expect(name)
+    };
+    let (bx, by) = (field("\"bx\""), field("\"by\""));
     std::thread::sleep(Duration::from_millis(800));
 
     let device = HidInput::new(
@@ -81,6 +92,12 @@ fn input_reaches_only_the_allowed_window() {
     safe.type_text("HELLO")
         .expect("typing into the allowed window");
 
+    // The pointer goes onto the button (the window sits on the primary monitor) and clicks it.
+    safe.mouse_move(Point { x: bx, y: by })
+        .expect("moving into the allowed window");
+    safe.mouse_click(MouseButton::Left, 1)
+        .expect("clicking in the allowed window");
+
     // Another window takes the focus: the same call is refused, and nothing is sent.
     let mut other = Command::new("notepad.exe").spawn().expect("start Notepad");
     std::thread::sleep(Duration::from_millis(1500));
@@ -101,4 +118,5 @@ fn input_reaches_only_the_allowed_window() {
     let _ = std::fs::remove_dir_all(&dir);
     assert!(summary.contains("HELLO"), "{summary}");
     assert!(!summary.contains("NOPE"), "{summary}");
+    assert!(summary.contains("\"clicks\":1"), "{summary}");
 }
