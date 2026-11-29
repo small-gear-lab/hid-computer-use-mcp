@@ -71,6 +71,12 @@ pub struct After {
     pub return_screenshot: Option<bool>,
 }
 
+/// The most wheel notches one `scroll` call may ask for in each direction. Real scrolling
+/// is a few notches; a larger number is almost certainly a slip of a few digits, and a
+/// device must not spend minutes carrying it out. The call is refused rather than shortened,
+/// so the model is never told it scrolled further than it did.
+pub const MAX_SCROLL_NOTCHES: i32 = 200;
+
 /// The longest `settle_ms` accepted.
 pub const MAX_SETTLE_MS: u32 = 10_000;
 
@@ -143,9 +149,9 @@ pub struct ScrollParams {
     /// neither to scroll where the pointer already is.
     pub x: Option<i32>,
     pub y: Option<i32>,
-    /// Wheel steps; positive scrolls right.
+    /// Wheel steps; positive scrolls right. At most 200 in either direction per call.
     pub dx: Option<i32>,
-    /// Wheel steps; positive scrolls down.
+    /// Wheel steps; positive scrolls down. At most 200 in either direction per call.
     pub dy: Option<i32>,
     #[serde(flatten)]
     pub after: After,
@@ -484,6 +490,14 @@ impl ComputerUse {
                 let (dx, dy) = (p.dx.unwrap_or(0), p.dy.unwrap_or(0));
                 if dx == 0 && dy == 0 {
                     return Err(Error::InvalidArgument("give dx and/or dy".into()));
+                }
+                if dx.unsigned_abs() > MAX_SCROLL_NOTCHES as u32
+                    || dy.unsigned_abs() > MAX_SCROLL_NOTCHES as u32
+                {
+                    return Err(Error::InvalidArgument(format!(
+                        "scroll at most {MAX_SCROLL_NOTCHES} notches per call in each direction \
+                         (got dx={dx}, dy={dy}); call scroll again for more"
+                    )));
                 }
                 if let Some(at) = optional_point(p.x, p.y)? {
                     this.input.mouse_move(this.locate(at)?)?;

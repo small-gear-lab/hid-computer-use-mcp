@@ -920,3 +920,51 @@ async fn a_drag_that_hits_the_limit_still_lets_go_of_the_button() {
         .count();
     assert_eq!(pressed, released, "never left held: {events:?}");
 }
+
+// ---- scroll limit ------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_scroll_beyond_the_limit_is_refused_not_shortened() {
+    let rig = rig().await;
+    for args in [
+        json!({"dy": 201}),
+        json!({"dy": -201}),
+        json!({"dx": 201}),
+        json!({"dx": -1000, "dy": 1}),
+        json!({"dy": 100000}),
+        json!({"dy": i32::MAX}),
+        json!({"dx": i32::MIN}),
+        json!({"dy": i32::MIN}),
+    ] {
+        let result = rig.call("scroll", args.clone()).await;
+        assert!(is_error(&result), "{args}");
+        let text = message(&result);
+        assert!(
+            text.contains("200") && text.contains("again"),
+            "{args}: {text}"
+        );
+    }
+    assert!(
+        rig.input.events().is_empty(),
+        "nothing is sent, so nothing is half done"
+    );
+}
+
+#[tokio::test]
+async fn a_scroll_at_the_limit_goes_through_in_full() {
+    let rig = rig().await;
+    for args in [
+        json!({"dy": 200}),
+        json!({"dy": -200}),
+        json!({"dx": 200}),
+        json!({"dx": -200, "dy": 200}),
+    ] {
+        let result = rig.call("scroll", args.clone()).await;
+        assert!(!is_error(&result), "{args}: {}", message(&result));
+    }
+    assert_eq!(
+        rig.input.events().first(),
+        Some(&InputEvent::Scroll(0, 200)),
+        "the whole amount reaches the backend"
+    );
+}
