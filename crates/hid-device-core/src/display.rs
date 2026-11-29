@@ -3,7 +3,8 @@
 //!
 //! The screen is landscape, 240x135 pixels, RGB565. It shows the state of the device: is a host
 //! talking to it, is the emergency stop engaged (the whole screen turns red), and how many commands
-//! it has handled. The text is a 5x7 font drawn at twice the size.
+//! it has handled, and the battery (voltage, whether USB power is present, whether it is charging).
+//! The text is a 5x7 font drawn at twice the size.
 
 use core::fmt::Write;
 
@@ -36,6 +37,46 @@ pub struct Status {
     pub stopped: bool,
     /// Requests handled since power-up.
     pub commands: u32,
+    /// The battery as the power-management chip reports it; `None` until it has answered.
+    pub power: Option<Power>,
+}
+
+/// The battery and its charger.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Power {
+    /// Battery voltage in units of 10 mV (395 is 3.95 V), so the screen is not redrawn for noise.
+    pub battery_cv: u16,
+    /// A battery is connected.
+    pub battery: bool,
+    /// USB (5 V in) power is present.
+    pub usb: bool,
+    /// The charger says it is charging.
+    pub charging: bool,
+}
+
+impl Power {
+    fn text(&self) -> String<20> {
+        let mut out = String::<20>::new();
+        if !self.battery {
+            let _ = out.push_str("BAT: NONE");
+            return out;
+        }
+        let state = if self.charging {
+            "CHARGING"
+        } else if self.usb {
+            "FULL"
+        } else {
+            "ON BATTERY"
+        };
+        let _ = write!(
+            out,
+            "{}.{:02}V {}",
+            self.battery_cv / 100,
+            self.battery_cv % 100,
+            state
+        );
+        out
+    }
 }
 
 /// The columns of a glyph, least significant bit at the top (the classic 5x7 table). Letters are
@@ -127,7 +168,7 @@ impl Status {
     }
 
     /// The lines of text, with the colour each is drawn in.
-    pub fn lines(&self) -> [(String<20>, u16); 4] {
+    pub fn lines(&self) -> [(String<20>, u16); 5] {
         let mut commands = String::<20>::new();
         let _ = write!(commands, "CMDS: {}", self.commands);
         let text = |s: &str| {
@@ -148,6 +189,10 @@ impl Status {
                 (text("READY"), WHITE)
             },
             (commands, WHITE),
+            match &self.power {
+                Some(power) => (power.text(), if power.charging { GREEN } else { WHITE }),
+                None => (text("BAT: ..."), WHITE),
+            },
         ]
     }
 
@@ -233,6 +278,7 @@ mod tests {
             host: true,
             stopped: true,
             commands: 1234,
+            power: None,
         }
         .lines();
         assert_eq!(busy[1].0.as_str(), "USB: HOST OK");
@@ -247,16 +293,65 @@ mod tests {
     }
 
     #[test]
-    fn four_lines_fit_and_the_bottom_stays_empty() {
+    fn five_lines_fit_and_the_bottom_stays_empty() {
         let f = frame(Status {
             host: true,
             stopped: false,
             commands: u32::MAX,
+            power: Some(Power {
+                battery_cv: 419,
+                battery: true,
+                usb: true,
+                charging: true,
+            }),
         });
-        let last_line_bottom = MARGIN + 3 * LINE_H + 7 * SCALE;
+        let last_line_bottom = MARGIN + 4 * LINE_H + 7 * SCALE;
         assert!(last_line_bottom < HEIGHT);
-        assert!(has_ink(&f, MARGIN + 3 * LINE_H, last_line_bottom, BLACK));
+        assert!(has_ink(&f, MARGIN + 4 * LINE_H, last_line_bottom, BLACK));
         assert!(!has_ink(&f, last_line_bottom, HEIGHT, BLACK));
+    }
+
+    fn power(battery: bool, usb: bool, charging: bool, cv: u16) -> Status {
+        Status {
+            power: Some(Power {
+                battery_cv: cv,
+                battery,
+                usb,
+                charging,
+            }),
+            ..Status::default()
+        }
+    }
+
+    #[test]
+    fn the_battery_line_says_what_the_chip_says() {
+        let text = |s: Status| s.lines()[4].0.clone();
+        assert_eq!(text(Status::default()).as_str(), "BAT: ...");
+        assert_eq!(
+            text(power(true, true, true, 395)).as_str(),
+            "3.95V CHARGING"
+        );
+        assert_eq!(text(power(true, true, false, 420)).as_str(), "4.20V FULL");
+        assert_eq!(
+            text(power(true, false, false, 371)).as_str(),
+            "3.71V ON BATTERY"
+        );
+        assert_eq!(
+            text(power(true, false, false, 305)).as_str(),
+            "3.05V ON BATTERY"
+        );
+        assert_eq!(text(power(false, true, false, 0)).as_str(), "BAT: NONE");
+        // The widest text still fits the 20 characters of a line.
+        assert_eq!(
+            text(power(true, true, true, 999)).as_str(),
+            "9.99V CHARGING"
+        );
+    }
+
+    #[test]
+    fn charging_is_drawn_in_green() {
+        assert_eq!(power(true, true, true, 400).lines()[4].1, GREEN);
+        assert_eq!(power(true, true, false, 420).lines()[4].1, WHITE);
     }
 
     #[test]

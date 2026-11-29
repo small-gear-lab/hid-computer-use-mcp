@@ -23,6 +23,10 @@ const ROW_OFFSET: u16 = 52;
 /// Memory access control: rows and columns exchanged (landscape), mirrored in x, RGB order.
 const MADCTL: u8 = 0x60;
 
+/// The backlight is lit when the pin is high. Measured on a unit; the schematic shows a PMOS in
+/// the path, which suggested the opposite, so the polarity stays one constant.
+pub const BACKLIGHT_ON_IS_LOW: bool = false;
+
 const SWRESET: u8 = 0x01;
 const SLPOUT: u8 = 0x11;
 const INVON: u8 = 0x21;
@@ -42,8 +46,7 @@ pub struct Panel {
     cs: Output<'static>,
     dc: Output<'static>,
     reset: Output<'static>,
-    // Kept so the pin stays driven high (backlight on).
-    _backlight: Output<'static>,
+    backlight: Output<'static>,
 }
 
 pub struct Pins {
@@ -71,7 +74,8 @@ impl Panel {
             cs: Output::new(pins.cs, Level::High, out),
             dc: Output::new(pins.dc, Level::High, out),
             reset: Output::new(pins.reset, Level::High, out),
-            _backlight: Output::new(pins.backlight, Level::High, out),
+            // Started off; `backlight` turns it on once the first picture is in the panel.
+            backlight: Output::new(pins.backlight, Level::Low, out),
         }
     }
 
@@ -103,6 +107,17 @@ impl Panel {
         Timer::after_millis(10).await;
         self.command(DISPON, &[]);
         Timer::after_millis(20).await;
+    }
+
+    /// Switches the backlight. `on_level` is the pin level that lights it (low, if the PMOS
+    /// reading of the schematic is right), so the polarity is one constant.
+    pub fn backlight(&mut self, on: bool) {
+        let level = if on == BACKLIGHT_ON_IS_LOW {
+            Level::Low
+        } else {
+            Level::High
+        };
+        self.backlight.set_level(level);
     }
 
     /// Draws the whole screen for `status`. `frame` and `bytes` are work areas.

@@ -1,7 +1,8 @@
 # M5StickS3 hardware facts used by the firmware
 
 Everything here was read from M5Stack's published documents and is what the firmware relies
-on. It has **not been verified on a device yet**; checks to do first are listed at the end.
+on. Most of it was checked on a unit (the pins, the buttons, USB, the screen); what is still open is
+listed at the end.
 
 Sources (official, M5Stack):
 
@@ -74,6 +75,22 @@ have changed these or may be using the button, so on a unit that was running the
 firmware **holding the button while it runs may do nothing**; start from the powered-off state
 (double-click to power off, unplug, then hold the button while plugging in). The M5PM1 can also
 be told to enter download mode over I2C (`CMD` = 11 in the command register).
+
+## The screen and the battery (measured on a unit)
+
+- **The LCD needs the 3V3_L3B rail**, which the M5PM1 switches with its **GPIO2** (`PYG2_L3B_EN`). It is
+  off by default: with the rail off, nothing appears even with the backlight on. The firmware sets
+  GPIO2 of the M5PM1 (I2C 0x6E, SDA GPIO47, SCL GPIO48) as a push-pull output and drives it high
+  before starting the panel (`firmware/src/pm1.rs`).
+- **The backlight (GPIO38) is lit when the pin is high.** The schematic shows a PMOS in the path
+  (`G38_LCD_BL`), which suggested the opposite; the unit showed it lit on high.
+- The panel is an ST7789 on SPI2 (MOSI 39, SCK 40, CS 41, DC 45, RESET 21), 240x135 in landscape
+  with the usual offsets for a 135x240 module (column 40, row 52), MADCTL 0x60, colour inversion on.
+  Text and layout came out right on the unit (four lines were read from it).
+- **Battery** (M5PM1 registers): `PWR_SRC` 0x04 (bit 2 battery present, bit 0 USB power present),
+  `VBAT_L/H` 0x22/0x23 (millivolts), and the charger's status pin on the M5PM1's GPIO0
+  (`PYG0_CHG_STAT`), read through `GPIO_IN` 0x12. The firmware takes **low as charging** (with USB
+  present); that polarity is not confirmed yet.
 
 ## To verify on the device before relying on it
 

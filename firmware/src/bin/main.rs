@@ -29,13 +29,15 @@ use embassy_usb::class::hid::{
 };
 use embassy_usb::driver::EndpointError;
 use embassy_usb::{Builder, Config as UsbConfig, UsbDevice};
+use esp_hal::Blocking;
 use esp_hal::clock::CpuClock;
 use esp_hal::gpio::{Input, InputConfig, Pull};
+use esp_hal::i2c::master::{Config as I2cConfig, I2c};
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::usb::otg::Usb;
 use esp_hal::usb::otg::embassy_usb_device::{Config as OtgConfig, Driver};
 use hid_device_core::buttons::{ButtonAction, StopButtons};
-use hid_device_core::display::{PIXELS, Status};
+use hid_device_core::display::{PIXELS, Power, Status};
 use hid_device_core::program::{Program, Recorder, Step};
 use hid_device_core::report::{
     KEYBOARD_DESCRIPTOR, KEYBOARD_REPORT_LEN, MOUSE_DESCRIPTOR, MOUSE_REPORT_LEN,
@@ -45,6 +47,8 @@ use static_cell::StaticCell;
 
 #[path = "../display.rs"]
 mod display;
+#[path = "../pm1.rs"]
+mod pm1;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -289,16 +293,26 @@ async fn button_task(key1: Input<'static>, key2: Input<'static>) -> ! {
 #[embassy_executor::task]
 async fn display_task(
     mut panel: display::Panel,
+    mut i2c: I2c<'static, Blocking>,
     frame: &'static mut [u16; PIXELS],
     bytes: &'static mut [u8; 2 * display::CHUNK_PIXELS],
 ) -> ! {
     panel.init().await;
-    let mut shown: Option<Status> = None;
+    // The first picture goes in with the backlight off, and the backlight comes on after it, so
+    // the panel's memory is never seen full of noise.
+    let first = Status::default();
+    panel.draw(&first, frame, bytes);
+    panel.backlight(true);
+    let mut shown = Some(first);
+    let mut power: Option<Power> = None;
     loop {
+        // A failed read keeps the last good one on the screen.
+        power = pm1::read_power(&mut i2c).or(power);
         let status = Status {
             host: HOST_CONNECTED.load(Ordering::Relaxed),
             stopped: STOPPED.load(Ordering::SeqCst),
             commands: COMMANDS.load(Ordering::Relaxed),
+            power,
         };
         if shown != Some(status) {
             panel.draw(&status, frame, bytes);
@@ -400,6 +414,15 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(cdc_task(sender, receiver).unwrap());
     spawner.spawn(button_task(key1, key2).unwrap());
 
+    // The M5PM1 switches the rail the LCD is on; do it before the panel is started.
+    let mut i2c = I2c::new(peripherals.I2C0, I2cConfig::default())
+        .expect("a valid I2C configuration")
+        .with_sda(peripherals.GPIO47)
+        .with_scl(peripherals.GPIO48);
+    let l3b_answered = pm1::enable_l3b(&mut i2c);
+    let _ = l3b_answered; // only read by `trace!` under `debug-log`
+    trace!("pm1: l3b answered = {}", l3b_answered);
+
     static FRAME: StaticCell<[u16; PIXELS]> = StaticCell::new();
     static PANEL_BYTES: StaticCell<[u8; 2 * display::CHUNK_PIXELS]> = StaticCell::new();
     let panel = display::Panel::new(display::Pins {
@@ -414,6 +437,7 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(
         display_task(
             panel,
+            i2c,
             FRAME.init([0; PIXELS]),
             PANEL_BYTES.init([0; 2 * display::CHUNK_PIXELS]),
         )
