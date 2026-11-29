@@ -35,11 +35,11 @@ anything about monitors. The host converts everything to HID values.
 | --- | --- | --- |
 | `hello` | `protocol` (u32) | Handshake, see below. Must be the first request after connecting. |
 | `ping` | | Does nothing; answers `ok`. |
-| `mouse_move` | `x`, `y` (0..=32767) | Moves the absolute pointer. 32767 is the far edge of the device's range. |
+| `mouse_move` | `x`, `y` (0..=32767) | Moves the absolute pointer. 32767 is the far edge of the device's range. What the range covers is up to the target: on Windows and GNOME it is the primary monitor, unless a filter on the target widens it to the whole virtual desktop (`drivers/mousevdesk` on Windows). The host's `hid_space` setting has to say which. |
 | `mouse_button` | `button`, `pressed` | Presses or releases a button (for drags). `button` is `left`, `right` or `middle`. |
 | `mouse_click` | `button`, `count` (1..=3) | `count` press/release pairs in quick succession (double click = 2). |
 | `scroll` | `dx`, `dy` (i32) | Wheel notches; positive `dy` scrolls down, positive `dx` scrolls right. The device splits large values into several reports. |
-| `mouse_move_rel` | `dx`, `dy` (i32, at most 8128 each way) | Moves the pointer **by an amount** through a second, relative mouse (positive `dx` right, positive `dy` down), in reports of at most 127 counts. Unlike `mouse_move` it is not tied to the primary monitor, so the pointer can cross onto the others; where it ends up depends on where it was and on the target's pointer acceleration. Larger values: `bad_args`. Dropped during an emergency stop like any movement. |
+| `mouse_move_rel` | `dx`, `dy` (i32, at most 8128 each way) | Moves the pointer **by an amount** through a second, relative mouse (positive `dx` right, positive `dy` down), in reports of at most 127 counts. Unlike `mouse_move` on an unfiltered target it is not tied to the primary monitor, so the pointer can cross onto the others; where it ends up depends on where it was and on the target's pointer acceleration. Larger values: `bad_args`. Dropped during an emergency stop like any movement. |
 | `key_tap` | `modifiers` (u8), `usage` (u8) | Presses the modifiers and the key together, then releases both. `usage` 0 taps the modifiers alone. |
 | `key_taps` | `taps`: array of `[modifiers, usage]`, at most 32 | `key_tap` for each entry, in order (for typing text). |
 | `release_all` | | Releases every key and mouse button. |
