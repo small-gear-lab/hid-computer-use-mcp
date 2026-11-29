@@ -1334,3 +1334,91 @@ async fn the_instructions_name_the_alternatives_only_when_there_are_some() {
     );
     assert!(!plain.instructions().contains("via"));
 }
+
+// ---- ime_state -------------------------------------------------------------------
+
+struct FakeIme(Result<crate::ime::ImeState, &'static str>);
+
+impl crate::ime::ImeSource for FakeIme {
+    fn state(&self) -> computer_use_core::Result<crate::ime::ImeState> {
+        self.0
+            .map_err(|e| computer_use_core::Error::Backend(e.into()))
+    }
+}
+
+async fn rig_with_ime(state: Result<crate::ime::ImeState, &'static str>) -> Rig {
+    rig_with(MockInput::reaching_all(), |s| {
+        s.with_ime_source(Arc::new(FakeIme(state)))
+    })
+    .await
+}
+
+#[tokio::test]
+async fn ime_state_says_on_off_or_unknown() {
+    use crate::ime::ImeState;
+    for (state, expected) in [
+        (
+            ImeState {
+                open: Some(true),
+                conversion: Some(25),
+            },
+            json!({"ime": "on", "conversion": 25}),
+        ),
+        (
+            ImeState {
+                open: Some(false),
+                conversion: None,
+            },
+            json!({"ime": "off"}),
+        ),
+        (ImeState::default(), json!({"ime": "unknown"})),
+    ] {
+        let rig = rig_with_ime(Ok(state)).await;
+        let result = rig.call("ime_state", json!({})).await;
+        assert!(!is_error(&result), "{result:?}");
+        let answer: Value = serde_json::from_str(&message(&result)).unwrap();
+        assert_eq!(answer, expected);
+    }
+}
+
+#[tokio::test]
+async fn ime_state_failures_and_a_missing_source_are_errors_the_model_can_read() {
+    let failing = rig_with_ime(Err("the IME command failed: boom")).await;
+    let result = failing.call("ime_state", json!({})).await;
+    assert!(is_error(&result));
+    assert!(message(&result).contains("boom"), "{}", message(&result));
+
+    let without = rig().await;
+    let result = without.call("ime_state", json!({})).await;
+    assert!(is_error(&result));
+    assert!(
+        message(&result).contains("ime_command"),
+        "{}",
+        message(&result)
+    );
+}
+
+#[tokio::test]
+async fn ime_state_is_listed_and_read_only() {
+    let rig = rig().await;
+    let tools = rig.client.list_all_tools().await.unwrap();
+    let tool = tools
+        .iter()
+        .find(|t| t.name == "ime_state")
+        .expect("listed");
+    assert_eq!(
+        tool.annotations.as_ref().and_then(|a| a.read_only_hint),
+        Some(true)
+    );
+}
+
+#[tokio::test]
+async fn the_instructions_mention_the_ime_only_when_it_can_be_read() {
+    let without = rig().await.server.instructions_for_tests();
+    assert!(!without.contains("ime_state"), "{without}");
+    let with = rig_with_ime(Ok(crate::ime::ImeState::default()))
+        .await
+        .server
+        .instructions_for_tests();
+    assert!(with.contains("ime_state"), "{with}");
+}

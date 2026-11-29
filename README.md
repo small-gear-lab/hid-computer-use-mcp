@@ -21,6 +21,7 @@ through a small USB device that shows up to it as an ordinary keyboard and mouse
 | `zoom` | A region of the latest screenshot, captured again and cropped at full resolution |
 | `mouse_move`, `click`, `drag`, `scroll` | Pointer operations at positions in the latest screenshot |
 | `type_text`, `key` | Type text; press `enter`, `ctrl+c`, `alt+f4`, `meta+d`, ... |
+| `ime_state` | Whether the focused window's IME is on, off or unknown (read on the target; Windows with the `sendinput` helper, or an `ime_command`) |
 | `wait` | Wait up to 30 s for the screen to settle |
 
 Coordinates are always **pixels of the latest screenshot (or zoom)**. The screenshot metadata

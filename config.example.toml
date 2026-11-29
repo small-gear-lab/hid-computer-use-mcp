@@ -11,6 +11,12 @@ default_profile = "windows-from-wsl"
 [profiles.windows-from-wsl]
 # Longest side of the screenshots returned to the model, in pixels (never enlarged).
 max_long_edge = 1568
+# What the `ime_state` tool runs to read the IME state of the focused window as JSON
+# ({"open":true,"conversion":9}, or null if it cannot be read). With the sendinput input below it
+# defaults to `input.exe ime`; a profile whose input is the USB device (hid_serial) has no way to
+# read it itself, so name the helper that runs on the target. Not set and not sendinput: the tool
+# answers that it cannot be read.
+# ime_command = ["/mnt/c/tools/input.exe", "ime"]
 
 [profiles.windows-from-wsl.capture]
 backend = "command"

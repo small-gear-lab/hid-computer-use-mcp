@@ -522,3 +522,35 @@ fn an_alternative_cannot_be_called_default_and_a_bad_one_names_itself() {
         .unwrap();
     assert!(err.contains("input_alternatives.hid"), "{err}");
 }
+
+#[test]
+fn ime_state_is_readable_with_the_sendinput_helper_or_an_ime_command() {
+    let instructions = |toml: &str| {
+        let config = Config::parse(toml).unwrap();
+        let (_, profile) = config.profile(None).unwrap();
+        profile.build().unwrap().instructions_for_tests()
+    };
+    // the sendinput helper reads it by default (`input.exe ime`)
+    let sendinput = r#"
+[profiles.p.capture]
+backend = "command"
+command = ["cap"]
+[profiles.p.input]
+backend = "sendinput"
+command = ["/x/input.exe"]
+"#;
+    assert!(instructions(sendinput).contains("ime_state"));
+    // another input backend has no way to, unless the profile says how
+    assert!(!instructions(ONE).contains("ime_state"));
+    let told = format!("[profiles.only]\nime_command = [\"/x/input.exe\", \"ime\"]\n{ONE}");
+    assert!(instructions(&told).contains("ime_state"));
+}
+
+#[test]
+fn an_empty_ime_command_is_a_build_error() {
+    let bad = format!("[profiles.only]\nime_command = []\n{ONE}");
+    let config = Config::parse(&bad).unwrap();
+    let (_, profile) = config.profile(None).unwrap();
+    let error = profile.build().err().expect("an error");
+    assert!(error.contains("ime_command"), "{error}");
+}

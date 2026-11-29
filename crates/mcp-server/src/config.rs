@@ -16,6 +16,7 @@ use serde::Deserialize;
 use computer_use_core::{CaptureBackend, InputBackend};
 
 use crate::foreground::CommandWindows;
+use crate::ime::CommandIme;
 use crate::safety::{self, SafeInput, SafetyPolicy, SystemClock};
 use crate::{ComputerUse, NoInput, DEFAULT_MAX_LONG_EDGE};
 use helper_session::{SessionCapture, SessionInput};
@@ -36,6 +37,10 @@ pub struct Profile {
     pub max_long_edge: Option<u32>,
     pub capture: CaptureConfig,
     pub input: InputConfig,
+    /// Prints the IME state of the focused window as JSON, for the `ime_state` tool (`input.exe
+    /// ime` on Windows). Defaults to the `sendinput` input command followed by `ime`; without it,
+    /// and for any other input backend, `ime_state` answers that it cannot be read.
+    pub ime_command: Option<Vec<String>>,
     /// Other input backends, chosen per call with the `via` argument of the input tools (for
     /// example `hid` next to a software default, for the UAC prompt or the sign-in screen).
     /// The default stays `input`; nothing switches by itself. Each gets the same safeguards.
@@ -371,6 +376,19 @@ impl Profile {
             .with_blocked_keys(policy.blocked_keys);
         for (name, input) in alternatives {
             server = server.with_alternative(&name, input);
+        }
+        let ime_command = match (&self.ime_command, &self.input) {
+            (Some(command), _) => Some(command.clone()),
+            (None, InputConfig::Sendinput { command, .. }) => {
+                let mut command = command.clone();
+                command.push("ime".into());
+                Some(command)
+            }
+            (None, _) => None,
+        };
+        if let Some(command) = ime_command {
+            non_empty(&command, "ime_command")?;
+            server = server.with_ime_source(Arc::new(CommandIme::new(command)));
         }
         Ok(server)
     }

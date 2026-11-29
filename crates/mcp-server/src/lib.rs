@@ -25,6 +25,7 @@ use serde::Deserialize;
 
 pub mod config;
 pub mod foreground;
+pub mod ime;
 mod no_input;
 mod resize;
 pub mod safety;
@@ -49,6 +50,8 @@ pub struct ComputerUse {
     /// them too; the server needs the list as well, so that nobody is asked about a key
     /// that would be refused anyway.
     blocked_keys: Arc<Vec<KeyCombo>>,
+    /// Where `ime_state` reads the focused window's IME state from, when there is a way to.
+    ime: Option<Arc<dyn ime::ImeSource>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -258,7 +261,14 @@ impl ComputerUse {
             last_screenshot: Arc::default(),
             confirm_keys: Arc::default(),
             blocked_keys: Arc::default(),
+            ime: None,
         }
+    }
+
+    /// Gives `ime_state` a way to read the IME state of the focused window (on the target machine).
+    pub fn with_ime_source(mut self, source: Arc<dyn ime::ImeSource>) -> Self {
+        self.ime = Some(source);
+        self
     }
 
     /// Adds an input backend that a call can choose with `via = name`. `default` is reserved
@@ -439,6 +449,22 @@ impl ComputerUse {
             })
             .await,
         )
+    }
+
+    /// Whether the input method (IME) of the window that has the keyboard focus is on, as JSON:
+    /// `{"ime":"on"|"off"|"unknown","conversion":n}`. Look before typing Japanese: the
+    /// `zenkakuhankaku` key only toggles the IME, so what it does depends on the state it finds.
+    /// `unknown` means it could not be read (a window without an IME, an app that keeps its own
+    /// state); `conversion` is the system's raw conversion mode when it gives one. An error means
+    /// this setup has no way to read it.
+    #[tool(annotations(read_only_hint = true))]
+    async fn ime_state(&self) -> CallToolResult {
+        let Some(source) = self.ime.clone() else {
+            return finish(Err(Error::Backend(
+                "this setup cannot read the IME state (the profile has no ime_command, and its input is not the sendinput helper)".into(),
+            )));
+        };
+        finish(blocking(move || Ok(text(source.state()?.to_json().to_string()))).await)
     }
 
     /// Take a screenshot of one monitor. Returns the image and its metadata. Click
@@ -713,6 +739,13 @@ impl ComputerUse {
                  reach the UAC prompt or the sign-in screen); nothing switches by itself.",
                 names.join(", ")
             ));
+        }
+        if self.ime.is_some() {
+            text.push_str(
+                " To type Japanese, press the IME keys (`zenkakuhankaku` toggles the IME, \
+                 `eisu` and `henkan` may set it, depending on the person's IME settings) and \
+                 check with `ime_state` rather than assuming what a key did.",
+            );
         }
         text
     }
