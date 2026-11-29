@@ -33,10 +33,11 @@ The documents are not copied into this repository.
 
 Other pins on the board, for reference: LCD (ST7789-class, 1.14") MOSI 39, SCK 40, CS 41, DC 45,
 RESET 21, backlight 38; infrared TX 46, RX 42; I²S audio 14–18; the HAT connector and Grove use
-GPIO 1–8, 9, 10, 43, 44. The power button is **not** a separate button: the sticker on the back of the case reads
-`KEY1: G11  HOLD: BOOT  Double: OFF  Press: ON`, so **KEY1, the large blue button on the front
-under the display, is also the power button** (one press switches on, a double click switches
-off, holding it enters download mode). KEY2 (GPIO12) is the small button on the side.
+GPIO 1–8, 9, 10, 43, 44. The device has **three** buttons (the schematic's `BUTTON … KEY*3`): KEY1 (GPIO11, the front button
+under the display) and KEY2 (GPIO12) are plain inputs of the SoC, and the **power button** is a
+separate switch (S1, the `PWR_BTN` net) that goes to the M5PM1, not to a GPIO. The sticker on the
+back (`HOLD: BOOT  Double: OFF  Press: ON`) describes the power button, not KEY1. Which physical
+button is which is to be confirmed on the device (the side button is the likely power button).
 
 ## Power
 
@@ -46,13 +47,9 @@ off, holding it enters download mode). KEY2 (GPIO12) is the small button on the 
 - Its software watchdog (`WDT_CNT`, register 0x0A) is disabled by default (0), so a firmware
   that never touches I²C is not reset. The datasheet's revision history says the default was
   changed to disabled, so check the register on the device.
-- The power button (`PWR_BTN`) is handled by the M5PM1 (single click, double click, long press),
-  not by the firmware. It is the same physical button as KEY1, so the schematic's `G11_KEY1`
-  and `PWR_BTN` nets belong to one button: **using KEY1 as the emergency stop means it also
-  switches the device off on a double click and enters download mode on a long press.** That
-  may be acceptable for a stop button (an off device sends nothing), but it is not what
-  "KEY1 stops, KEY2 resumes" assumed, and it has to be checked on the device before the
-  assignment is kept.
+- The power button (`PWR_BTN`, its own switch S1) is handled by the M5PM1 (single click, double
+  click, long press), not by the firmware. It is **not** KEY1, so using KEY1 and KEY2 as the
+  emergency stop and resume buttons does not interfere with it.
 
 ## What this means for the firmware
 
@@ -64,15 +61,26 @@ off, holding it enters download mode). KEY2 (GPIO12) is the small button on the 
   ESP32-S3, so once the OTG device is running, the console cannot also use the USB port. Logs
   go elsewhere (UART pins, or the LCD).
 
-## To verify on the device before relying on it
+## Entering download mode
 
-0. Whether KEY1 reads low in firmware while the M5PM1 also sees the press, and what a double
-   click and a long press do to a running firmware (the assignment of the emergency stop
-   depends on it).
+M5Stack's page says: connect the USB-C data cable, **hold the power button until the green LED
+blinks, then release**. The LED is on the **top edge of the case, at the left end of the black
+grid of the Hat2 connector** (the end away from the USB-C port); the screen may go dark.
+
+The M5PM1 decides what a long press does: `BTN_CFG` (0x49) has `DL_LOCK` (bit 7, 1 disables
+download mode) and `LONG` (bits 4:3, long press = 1/2/3/4 s, default 2 s); the register is reset
+to 0x2A by default (download mode enabled, long press 2 s). Firmware that is already running may
+have changed these or may be using the button, so on a unit that was running the factory UiFlow2
+firmware **holding the button while it runs may do nothing**; start from the powered-off state
+(double-click to power off, unplug, then hold the button while plugging in). The M5PM1 can also
+be told to enter download mode over I2C (`CMD` = 11 in the command register).
+
+## To verify on the device before relying on it
 
 1. KEY1 and KEY2 read low when pressed and high otherwise, with USB power only.
 2. The M5PM1 answers at 0x6E and `WDT_CNT` reads 0.
 3. A minimal firmware enumerates as CDC + HID keyboard + HID mouse on the target; this is the
    biggest risk, because the esp-hal USB OTG driver is only partially supported on the S3.
-4. How to enter download mode (hold KEY?/GPIO0 via the M5PM1) and whether flashing works with
-   the native USB without a button press.
+4. Which physical button is the power button, and that holding it from the powered-off state
+   enters download mode as described above; whether flashing works over the native USB without
+   a button press once our firmware is running.
