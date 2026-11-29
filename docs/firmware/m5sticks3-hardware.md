@@ -48,7 +48,8 @@ firmware reads.
   M5PM1 to keep the SoC and the buttons powered.
 - Its software watchdog (`WDT_CNT`, register 0x0A) is disabled by default (0), so a firmware
   that never touches I²C is not reset. The datasheet's revision history says the default was
-  changed to disabled, so check the register on the device.
+  changed to disabled; read on a unit (with a throwaway build that drew the register on the
+  screen) after a fresh power-up it was 0.
 - The power button (`PWR_BTN`, its own switch S1) is handled by the M5PM1 (single click, double
   click, long press), not by the firmware. It is **not** KEY1, so using KEY1 and KEY2 as the
   emergency stop and resume buttons does not interfere with it.
@@ -144,5 +145,3 @@ mode work as described above; with our firmware running, the USB-Serial/JTAG por
 needs the download mode (the button); on the screen, the battery line with its `%`; the settings menu
 (opening it with both buttons, the rotation and the brightness steps, and that the settings are kept
 after unplugging).
-
-Still open: `WDT_CNT` reading 0 (not read).

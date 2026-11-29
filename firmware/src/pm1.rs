@@ -57,8 +57,8 @@ fn read(i2c: &mut I2c<'_, Blocking>, register: u8) -> Option<u8> {
 /// `PWR_SRC` (0x04): bit 2 battery valid, bit 0 5VIN (USB) valid. `VBAT_L/H` (0x22/0x23): the
 /// battery voltage in mV. The charger's status pin is wired to the M5PM1's GPIO0 (`PYG0_CHG_STAT`
 /// in the schematic) and is read here as an input; **low is taken to mean charging** (the usual
-/// polarity of a charger's status pin), with USB present. That polarity has not been checked on a
-/// unit yet.
+/// polarity of a charger's status pin), with USB present. Checked on units: a battery below full
+/// with USB present reads low and shows CHARGING, a full one reads high.
 pub fn read_power(i2c: &mut I2c<'_, Blocking>) -> Option<Power> {
     let source = read(i2c, PWR_SRC)?;
     let low = read(i2c, VBAT_L)?;
