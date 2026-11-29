@@ -129,6 +129,7 @@ impl Power {
 fn glyph(c: char) -> [u8; 5] {
     match c.to_ascii_uppercase() {
         '!' => [0x00, 0x00, 0x5F, 0x00, 0x00],
+        '%' => [0x23, 0x13, 0x08, 0x64, 0x62],
         '-' => [0x08, 0x08, 0x08, 0x08, 0x08],
         '.' => [0x00, 0x60, 0x60, 0x00, 0x00],
         '/' => [0x20, 0x10, 0x08, 0x04, 0x02],
@@ -430,8 +431,32 @@ mod tests {
         assert_eq!(glyph('~'), [0; 5]);
         assert_eq!(glyph('a'), glyph('A'));
         assert_eq!(glyph(' '), [0; 5]);
-        for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:!-./".chars() {
+        for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:!-./%".chars() {
             assert_ne!(glyph(c), [0; 5], "{c}");
+        }
+    }
+
+    /// Every character of every line the screen can show has a glyph: a character without one is
+    /// drawn blank (the percent sign once was), and the text-building tests cannot see that.
+    #[test]
+    fn every_character_the_screen_shows_can_be_drawn() {
+        let lines = [
+            "HID DEVICE",
+            "USB: HOST OK",
+            "USB: WAITING",
+            "READY",
+            "STOPPED!",
+            "CMDS: 4294967295",
+            "BAT: ...",
+            "BAT: NONE",
+            "70% 3.95V CHARGING",
+            "100% 4.20V FULL",
+            "15% 3.71V BATTERY",
+        ];
+        for line in lines {
+            for c in line.chars().filter(|c| *c != ' ') {
+                assert_ne!(glyph(c), [0; 5], "no glyph for {c:?} in {line:?}");
+            }
         }
     }
 
