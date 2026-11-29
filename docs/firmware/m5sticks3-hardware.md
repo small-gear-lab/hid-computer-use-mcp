@@ -89,7 +89,8 @@ be told to enter download mode over I2C (`CMD` = 11 in the command register).
   (`G38_LCD_BL`), which suggested the opposite; the unit showed it lit on high. Its brightness is PWM on
   that pin (the LEDC peripheral: a low-speed timer at 20 kHz with 8 bits of duty, so it neither flickers
   nor whines); the duty is the share of each period the pin is high. The settings menu sets it (25, 50, 75
-  or 100 %); it starts at 0 and the screen task raises it once the first picture is in the panel.
+  or 100 %); it starts at 0 and the screen task raises it once the first picture is in the panel. Tried on a
+  unit: the steps work.
 - The panel is an ST7789 on SPI2 (MOSI 39, SCK 40, CS 41, DC 45, RESET 21), 240x135 in landscape
   with the usual offsets for a 135x240 module (column 40, row 52), MADCTL 0xA0 (the picture turned half a
   turn from the usual landscape, 0x60, which is the default because it is easier to read that way on the
@@ -141,7 +142,8 @@ it); the firmware enumerates as CDC + HID keyboard + HID pointer on Windows (the
 the esp-hal USB OTG driver is only partially supported on the S3); the power button and the download
 mode work as described above; with our firmware running, the USB-Serial/JTAG port is gone, so flashing
 needs the download mode (the button); on the screen, the battery line with its `%`; the settings menu
-(opening it with both buttons, the rotation, and that it is kept after unplugging).
+(opening it with both buttons, the rotation and the brightness steps, and that the settings are kept
+after unplugging).
 
 Still open: `WDT_CNT` reading 0 (not read); the polarity of the charger pin, that is whether `CHARGING`
 is shown at the right time (needs a battery below full with USB connected).
