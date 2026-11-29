@@ -73,6 +73,16 @@ For a client that takes a JSON server list:
 
 The server speaks MCP over stdout, so it writes its own diagnostics to stderr only.
 
+**With the USB device on a Windows machine**, the serial port is that machine's COM port, which a
+server running in WSL2 cannot open (unless the device is passed through with `usbipd`). Run the
+Windows build of the server instead (`cargo build --release -p computer-use-mcp` on Windows gives
+`hid-computer-use-mcp.exe`); a client in WSL2 can start it through interop, and the Windows server
+reads a configuration with Windows paths (write them as TOML literal strings, `'C:\tools\capture.exe'`,
+so the backslashes need no escaping). For example, in Claude Code: `claude mcp add computer-use --
+/mnt/c/tools/hid-computer-use-mcp.exe --config C:\tools\config.toml --profile windows-via-hid`.
+Started this way, with a profile that has `hid_serial` input, `capture.exe` and `ime_command`, the server
+answered `initialize`, listed its eleven tools and ran `list_monitors` and `ime_state` over stdio.
+
 ## 5. First run
 
 Start with the `look-only` profile: ask the model to `list_monitors` and take a `screenshot`.
