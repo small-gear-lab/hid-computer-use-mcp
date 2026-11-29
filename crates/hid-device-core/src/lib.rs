@@ -6,7 +6,9 @@
 
 #![cfg_attr(not(test), no_std)]
 
+pub mod buttons;
 mod line;
+pub mod program;
 pub mod report;
 mod reports;
 mod request;
