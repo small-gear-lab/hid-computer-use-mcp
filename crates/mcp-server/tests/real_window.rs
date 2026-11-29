@@ -9,7 +9,8 @@
 //! The first test assumes the device's range is the primary monitor's; with the `drivers/mousevdesk`
 //! filter installed set `HID_SPACE=virtual_desktop` and `CAPTURE_EXE`. The second test puts the window on a monitor that is not the primary one; it also needs the
 //! `drivers/mousevdesk` filter and `CAPTURE_EXE`. `HELLO` is typed, and the pointer is moved onto the
-//! window's button and clicks it once; both only while the allow list accepts the foreground window.
+//! window's button and clicks it once, then right-clicks, double-clicks, drags and scrolls on a pad; all of
+//! it only while the allow list accepts the foreground window.
 
 #![cfg(windows)]
 
@@ -32,6 +33,8 @@ struct TestWindow {
     lines: Lines<BufReader<ChildStdout>>,
     dir: std::path::PathBuf,
     button: Point,
+    /// The centre of the pad that counts right clicks, double clicks, a drag and the wheel.
+    pad: Point,
 }
 
 impl TestWindow {
@@ -76,12 +79,17 @@ impl TestWindow {
             x: field("\"bx\""),
             y: field("\"by\""),
         };
+        let pad = Point {
+            x: field("\"px\""),
+            y: field("\"py\""),
+        };
         std::thread::sleep(Duration::from_millis(800));
         TestWindow {
             child,
             lines,
             dir,
             button,
+            pad,
         }
     }
 
@@ -124,6 +132,38 @@ fn exercise(safe: &SafeInput, window: TestWindow) {
     safe.mouse_click(MouseButton::Left, 1)
         .expect("clicking in the allowed window");
 
+    // On the pad: a right click, a double click, a drag to the right and a scroll down.
+    let pad = window.pad;
+    let pause = || std::thread::sleep(Duration::from_millis(300));
+    safe.mouse_move(pad).expect("moving onto the pad");
+    pause();
+    safe.mouse_click(MouseButton::Right, 1)
+        .expect("right click on the pad");
+    pause();
+    safe.mouse_click(MouseButton::Left, 2)
+        .expect("double click on the pad");
+    pause();
+    safe.mouse_move(Point {
+        x: pad.x - 100,
+        y: pad.y,
+    })
+    .expect("moving to the start of the drag");
+    pause();
+    safe.mouse_button(MouseButton::Left, true)
+        .expect("pressing for the drag");
+    safe.mouse_move(Point {
+        x: pad.x + 100,
+        y: pad.y,
+    })
+    .expect("dragging");
+    safe.mouse_button(MouseButton::Left, false)
+        .expect("letting go after the drag");
+    pause();
+    safe.mouse_move(pad).expect("moving back onto the pad");
+    pause();
+    safe.scroll(0, 3).expect("scrolling down");
+    pause();
+
     // Another window takes the focus: the same call is refused, and nothing is sent.
     let mut other = Command::new("notepad.exe").spawn().expect("start Notepad");
     std::thread::sleep(Duration::from_millis(1500));
@@ -143,6 +183,19 @@ fn exercise(safe: &SafeInput, window: TestWindow) {
     assert!(summary.contains("HELLO"), "{summary}");
     assert!(!summary.contains("NOPE"), "{summary}");
     assert!(summary.contains("\"clicks\":1"), "{summary}");
+    let counted: serde_json::Value = serde_json::from_str(summary.trim()).expect(&summary);
+    assert_eq!(counted["right"], 1, "right clicks: {summary}");
+    assert_eq!(counted["doubles"], 1, "double clicks: {summary}");
+    let dragged = counted["dragdx"].as_i64().unwrap();
+    assert!(
+        (190..=210).contains(&dragged),
+        "the drag should be about 200 px to the right: {summary}"
+    );
+    // Scrolling down is a negative wheel delta (120 per notch).
+    assert!(
+        counted["wheel"].as_i64().unwrap() < 0,
+        "scrolling down: {summary}"
+    );
 }
 
 #[test]
