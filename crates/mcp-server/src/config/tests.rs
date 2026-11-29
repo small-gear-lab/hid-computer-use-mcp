@@ -439,3 +439,41 @@ fn an_empty_allow_entry_is_refused_because_it_would_allow_everything() {
         assert!(err.contains("allow_windows[0]"), "{entry}: {err}");
     }
 }
+
+#[test]
+fn session_backends_are_configured_and_do_not_start_the_helper_when_built() {
+    let text = "[profiles.p.capture]\nbackend=\"session\"\ncommand=[\"/nonexistent/capture-portal\"]\ntimeout_secs=5\nstart_timeout_secs=60\n[profiles.p.input]\nbackend=\"session\"\ncommand=[\"/nonexistent/input-portal\"]\n";
+    assert!(Config::parse(text)
+        .unwrap()
+        .profile(None)
+        .unwrap()
+        .1
+        .build()
+        .is_ok());
+    for bad in [
+        "start_timeout_secs=0",
+        "start_timeout_secs=-1",
+        "timeout_secs=0",
+    ] {
+        let text = format!(
+            "[profiles.p.capture]\nbackend=\"session\"\ncommand=[\"c\"]\n{bad}\n[profiles.p.input]\nbackend=\"none\"\n"
+        );
+        let err = Config::parse(&text)
+            .unwrap()
+            .profile(None)
+            .unwrap()
+            .1
+            .build()
+            .err()
+            .unwrap();
+        assert!(err.contains("must be positive"), "{bad}: {err}");
+    }
+    let text = "[profiles.p.capture]\nbackend=\"session\"\ncommand=[]\n[profiles.p.input]\nbackend=\"none\"\n";
+    assert!(Config::parse(text)
+        .unwrap()
+        .profile(None)
+        .unwrap()
+        .1
+        .build()
+        .is_err());
+}

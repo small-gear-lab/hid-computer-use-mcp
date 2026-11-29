@@ -1,0 +1,12 @@
+[package]
+name = "helper-session"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Backends that talk to a resident helper process over stdin/stdout, for sessions that need a one-time permission (the GNOME portals)"
+
+[dependencies]
+computer-use-core = { path = "../core" }
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

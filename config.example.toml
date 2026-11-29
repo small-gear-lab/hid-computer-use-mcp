@@ -84,3 +84,12 @@ hid_space = "primary"   # or "virtual_desktop", or { monitor = 1 }
 # types each symbol, so a wrong choice types the wrong characters.
 layout = "us"
 timeout_secs = 2
+
+# A GNOME/Wayland desktop through a resident helper (see docs/helper-session.md). The helpers
+# (`capture-portal`, `input-portal`) are not built yet, so this profile is a commented example.
+# [profiles.gnome.capture]
+# backend = "session"
+# command = ["capture-portal"]
+# [profiles.gnome.input]
+# backend = "session"
+# command = ["input-portal"]

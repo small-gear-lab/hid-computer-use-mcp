@@ -18,6 +18,7 @@ use computer_use_core::{CaptureBackend, InputBackend};
 use crate::foreground::CommandWindows;
 use crate::safety::{self, SafeInput, SafetyPolicy, SystemClock};
 use crate::{ComputerUse, NoInput, DEFAULT_MAX_LONG_EDGE};
+use helper_session::{SessionCapture, SessionInput};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -125,6 +126,16 @@ pub enum CaptureConfig {
         list_command: Option<Vec<String>>,
         timeout_secs: Option<f64>,
     },
+    /// A resident helper that is started once and answers many requests (docs/helper-session.md),
+    /// for a desktop where a permission is asked once per session (the GNOME portals).
+    Session {
+        command: Vec<String>,
+        /// Per request. Defaults to 10 s.
+        timeout_secs: Option<f64>,
+        /// For starting the helper and its first answer, which may wait for a person to approve
+        /// a dialog. Defaults to 120 s.
+        start_timeout_secs: Option<f64>,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -139,6 +150,15 @@ pub enum InputConfig {
     },
     /// The USB HID device (M5Stick) on a serial port. It reaches what software injection
     /// cannot (UAC, sign-in, BIOS), but only the monitor its absolute range maps onto.
+    /// A resident helper that is started once and answers many requests (docs/helper-session.md).
+    Session {
+        command: Vec<String>,
+        /// Per request. Defaults to 10 s.
+        timeout_secs: Option<f64>,
+        /// For starting the helper and its first answer, which may wait for a person to approve
+        /// a dialog. Defaults to 120 s.
+        start_timeout_secs: Option<f64>,
+    },
     HidSerial {
         /// e.g. `/dev/ttyACM0` or `COM5`.
         port: String,
@@ -234,6 +254,16 @@ fn timeout(secs: Option<f64>, what: &str) -> Result<Option<Duration>, String> {
     }
 }
 
+fn start_timeout(secs: Option<f64>, what: &str) -> Result<Option<Duration>, String> {
+    match secs {
+        None => Ok(None),
+        Some(s) if s.is_finite() && s > 0.0 => Ok(Some(Duration::from_secs_f64(s))),
+        Some(s) => Err(format!(
+            "{what}: start_timeout_secs must be positive, got {s}"
+        )),
+    }
+}
+
 fn non_empty(command: &[String], what: &str) -> Result<(), String> {
     if command.first().is_none_or(|program| program.is_empty()) {
         return Err(format!("{what}: command must name a program"));
@@ -261,6 +291,21 @@ impl Profile {
                 }
                 Arc::new(capture) as Arc<dyn CaptureBackend>
             }
+            CaptureConfig::Session {
+                command,
+                timeout_secs: t,
+                start_timeout_secs: st,
+            } => {
+                non_empty(command, "capture")?;
+                let mut capture = SessionCapture::new(command.clone());
+                if let Some(t) = timeout(*t, "capture")? {
+                    capture = capture.timeout(t);
+                }
+                if let Some(t) = start_timeout(*st, "capture")? {
+                    capture = capture.start_timeout(t);
+                }
+                Arc::new(capture) as Arc<dyn CaptureBackend>
+            }
         };
         let input: Arc<dyn InputBackend> = match &self.input {
             InputConfig::None => Arc::new(NoInput),
@@ -272,6 +317,21 @@ impl Profile {
                 let mut input = CommandInput::sendinput(command.clone());
                 if let Some(t) = timeout(*t, "input")? {
                     input = input.timeout(t);
+                }
+                Arc::new(input)
+            }
+            InputConfig::Session {
+                command,
+                timeout_secs: t,
+                start_timeout_secs: st,
+            } => {
+                non_empty(command, "input")?;
+                let mut input = SessionInput::new(command.clone());
+                if let Some(t) = timeout(*t, "input")? {
+                    input = input.timeout(t);
+                }
+                if let Some(t) = start_timeout(*st, "input")? {
+                    input = input.start_timeout(t);
                 }
                 Arc::new(input)
             }

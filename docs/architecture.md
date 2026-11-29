@@ -79,7 +79,9 @@ automatic fallback, because silently switching would change what a click does.
 
 Backends that run a helper program do so **once per operation** (`command-runner` adds timeouts
 and kills hung processes). Measured through WSL2 interop this costs about 0.1 s per call, which
-is fine; a resident helper is only worth it if that changes.
+is fine. Where a permission is asked once per session (the GNOME portals) a **resident helper** is
+used instead (`session` backends, [helper-session.md](helper-session.md)): it is started once and
+kept, and a request that failed is never repeated.
 
 ## The USB device
 

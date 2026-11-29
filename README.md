@@ -98,6 +98,7 @@ section; see `config.example.toml` and [docs/architecture.md](docs/architecture.
 | `core` | Coordinate conversion, key parser, backend traits, capabilities, mocks |
 | `command-runner` | Runs an external command with a timeout |
 | `capture-command`, `input-command` | Backends that drive helper programs |
+| `helper-session` | Backends and server loop for a resident helper (GNOME portals), see [docs/helper-session.md](docs/helper-session.md) |
 | `hid-serial` | The USB HID device: protocol, client, simulated device, `HidInput` backend |
 | `capture-windows`, `input-windows` | The Windows helpers `capture.exe` and `input.exe` |
 | `mcp-server` | The MCP server and its configuration |
