@@ -122,20 +122,49 @@ fn safe_input(device: HidInput, input_exe: String) -> SafeInput {
         ])))
 }
 
+/// The process IDs of the Notepad windows that are open now.
+fn notepad_pids() -> Vec<u32> {
+    let out = Command::new("tasklist")
+        .args(["/FI", "IMAGENAME eq Notepad.exe", "/FO", "CSV", "/NH"])
+        .output()
+        .expect("tasklist");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.split(',').nth(1))
+        .filter_map(|pid| pid.trim_matches('"').parse().ok())
+        .collect()
+}
+
+/// Closes the Notepad windows that were not there in `before`. Windows 11's Notepad keeps running
+/// after the `notepad.exe` that started it has been killed, so the window has to be closed by its own
+/// process; one the person had open already is left alone.
+fn close_notepads_opened_since(before: &[u32]) {
+    std::thread::sleep(Duration::from_millis(500));
+    for pid in notepad_pids().into_iter().filter(|p| !before.contains(p)) {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/F"])
+            .output();
+    }
+}
+
 /// Types into the allowed window, clicks its button, then shows that Notepad in front is refused.
 fn exercise(safe: &SafeInput, window: TestWindow) {
     // The test window has the focus: this goes through.
     safe.type_text("HELLO")
         .expect("typing into the allowed window");
 
-    // The Japanese keyboard's own keys: 変換, 無変換, ひらがな, then 半角/全角 twice (the IME on and off
-    // again). The window records the key codes it receives. Only when the target treats the device as a
-    // Japanese keyboard (HID_JIS_KEYS=1, see docs/setup.md): otherwise Windows does not pass 変換,
-    // 無変換 and ひらがな on at all.
+    // The Japanese keyboard's own keys: 変換, 無変換, ひらがな (which turns the IME on), then 半角/全角
+    // three times (off, on, off), so the IME ends up off as it started. That matters: with the IME left on
+    // the window did not count its next click (clicks:0, whatever the wait before it). The window records
+    // the key codes it receives. Only when the target treats the device as a Japanese keyboard
+    // (HID_JIS_KEYS=1, see docs/setup.md): otherwise Windows does not pass 変換, 無変換 and ひらがな on
+    // at all.
     let jis_keys = std::env::var("HID_JIS_KEYS").as_deref() == Ok("1");
-    for key in ["henkan", "muhenkan", "hiragana", "zenkaku", "zenkaku"]
-        .into_iter()
-        .filter(|_| jis_keys)
+    for key in [
+        "henkan", "muhenkan", "hiragana", "zenkaku", "zenkaku", "zenkaku",
+    ]
+    .into_iter()
+    .filter(|_| jis_keys)
     {
         safe.key(&key.parse::<KeyCombo>().unwrap())
             .unwrap_or_else(|e| panic!("{key}: {e}"));
@@ -181,11 +210,13 @@ fn exercise(safe: &SafeInput, window: TestWindow) {
     pause();
 
     // Another window takes the focus: the same call is refused, and nothing is sent.
+    let notepads_before = notepad_pids();
     let mut other = Command::new("notepad.exe").spawn().expect("start Notepad");
     std::thread::sleep(Duration::from_millis(1500));
     let refused = safe.type_text("NOPE");
     let _ = other.kill();
     let _ = other.wait();
+    close_notepads_opened_since(&notepads_before);
     match refused {
         Err(Error::Blocked(message)) => {
             assert!(message.contains("allow_windows"), "{message}");
@@ -209,7 +240,7 @@ fn exercise(safe: &SafeInput, window: TestWindow) {
     );
     // The Japanese keys: Windows (and the IME, which turns some of them into VK_PROCESSKEY, 229) decides
     // which key codes the text box sees, so only count the key events: HELLO makes 10 (Shift and the
-    // letter, five times) and each of the five Japanese keys one more. The codes are printed.
+    // letter, five times) and each of the Japanese keys one more (at least five). The codes are printed.
     let keys: Vec<i64> = counted["keys"]
         .as_array()
         .unwrap()

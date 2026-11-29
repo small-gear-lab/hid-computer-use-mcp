@@ -154,7 +154,10 @@ pointer range is mapped onto (`hid_space`).
    `LayerDriver JPN` = `kbd106.dll`, `OverrideKeyboardIdentifier` = `PCAT_106KEY`,
    `OverrideKeyboardType` = 7, `OverrideKeyboardSubtype` = 2) are the documented way to say "Japanese
    106/109-key keyboard", and they apply to every keyboard of that machine. The real device test
-   checks that the keys arrive with `HID_JIS_KEYS=1`.
+   checks that the keys arrive with `HID_JIS_KEYS=1`. On a unit, 変換, 無変換, ひらがな and 半角/全角
+   all arrived (the window saw them as key code 229, the IME's own). One thing to know when driving a
+   window with them: while the IME is on, the next mouse click on a window was not delivered in the
+   test window, so switch the IME back off (半角/全角) before clicking.
 
 Where the server runs on a different machine from the target, the serial port has to be reachable
 from the server. From WSL2 that needs `usbipd` (or run the server on Windows); the device itself
