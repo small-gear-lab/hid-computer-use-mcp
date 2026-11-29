@@ -11,6 +11,7 @@ pub mod usage;
 pub use client::{HidClient, Transport, DEFAULT_TIMEOUT};
 pub use hid::HidInput;
 pub use serial::SerialTransport;
+pub use usage::Layout;
 
 impl HidClient {
     /// A client for the device at a serial port such as `/dev/ttyACM0` or `COM5`. The port

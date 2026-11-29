@@ -7,7 +7,7 @@ use computer_use_core::{
 
 use crate::client::HidClient;
 use crate::protocol::{Button, Command, MAX_TAPS};
-use crate::usage::{combo_tap, text_taps};
+use crate::usage::{combo_tap, text_taps, Layout};
 
 /// An [`InputBackend`] that drives the USB HID device.
 ///
@@ -20,6 +20,7 @@ pub struct HidInput {
     client: HidClient,
     monitors: Arc<dyn CaptureBackend>,
     hid_space: HidSpace,
+    layout: Layout,
 }
 
 impl HidInput {
@@ -29,7 +30,15 @@ impl HidInput {
             client,
             monitors,
             hid_space,
+            layout: Layout::default(),
         }
+    }
+
+    /// The keyboard layout the target is set to (US unless told otherwise). It decides which
+    /// key and whether Shift types a character, so a wrong choice types the wrong symbols.
+    pub fn with_layout(mut self, layout: Layout) -> Self {
+        self.layout = layout;
+        self
     }
 
     fn send(&self, command: Command) -> Result<()> {
@@ -96,15 +105,16 @@ impl InputBackend for HidInput {
     }
 
     fn key(&self, combo: &KeyCombo) -> Result<()> {
-        let (modifiers, usage) = combo_tap(combo).map_err(Error::InvalidArgument)?;
+        let (modifiers, usage) = combo_tap(self.layout, combo).map_err(Error::InvalidArgument)?;
         self.send(Command::KeyTap { modifiers, usage })
     }
 
     fn type_text(&self, text: &str) -> Result<()> {
         // Check everything first, so nothing is typed if part of the text cannot be.
-        let taps = text_taps(text).map_err(|c| {
+        let taps = text_taps(self.layout, text).map_err(|c| {
             Error::InvalidArgument(format!(
-                "cannot type {c:?} through the HID device (US layout, ASCII only)"
+                "cannot type {c:?} through the HID device (printable ASCII only, on a {:?} layout)",
+                self.layout
             ))
         })?;
         for chunk in taps.chunks(MAX_TAPS) {

@@ -123,7 +123,11 @@ fn the_keyboard_declares_every_usage_the_host_can_send() {
         "enter",
     ]
     .iter()
-    .map(|k| hid_serial::usage::combo_tap(&k.parse().unwrap()).unwrap().1)
+    .map(|k| {
+        hid_serial::usage::combo_tap(hid_serial::Layout::Us, &k.parse().unwrap())
+            .unwrap()
+            .1
+    })
     .max()
     .unwrap();
     assert!(
