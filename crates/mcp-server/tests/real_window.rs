@@ -209,6 +209,18 @@ fn exercise(safe: &SafeInput, window: TestWindow) {
         }
     }
 
+    // 英数 is a key that sets a state instead of toggling one, if the IME's key settings say so (Google
+    // Japanese Input can map it to "turn the IME off"; Microsoft's does something else). That depends on
+    // the person's IME settings, so it is only looked at: the IME is switched on, 英数 pressed, and what
+    // the IME is then is printed. Not judged.
+    if jis_keys && ime_open().is_some() && set_ime(safe, true) {
+        safe.key(&"eisu".parse::<KeyCombo>().unwrap())
+            .expect("英数");
+        std::thread::sleep(Duration::from_millis(300));
+        eprintln!("the IME after 英数, from on: {:?}", ime_open());
+        assert!(set_ime(safe, false), "the IME did not go off");
+    }
+
     // The pointer goes onto the button and clicks it.
     safe.mouse_move(window.button)
         .expect("moving into the allowed window");

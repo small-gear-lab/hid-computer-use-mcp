@@ -161,6 +161,9 @@ pointer range is mapped onto (`hid_space`).
    window that has the focus (or `null` if it cannot be read), and the real device test uses it to
    switch the IME on and off again. In the test window, a click after a key sequence that left the IME on
    was not counted, and after one that left it off it was.
+   A key that sets a state is easier to drive than the toggle: `eisu` turned the IME off from on on a unit
+   whose Google Japanese Input has 英数 mapped to "disable the IME" (its key settings, per input mode);
+   with other settings or another IME it does something else.
 
 Where the server runs on a different machine from the target, the serial port has to be reachable
 from the server. From WSL2 that needs `usbipd` (or run the server on Windows); the device itself
