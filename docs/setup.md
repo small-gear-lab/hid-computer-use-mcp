@@ -116,9 +116,10 @@ pointer range is mapped onto (`hid_space`).
    ```
 
    The capture backend of that profile has to deliver screenshots of the target (the device cannot).
-5. **Emergency stop** (designed; not yet confirmed on a real unit): KEY1 (the front button) stops
-   all input from the device, KEY2 resumes. A running client is told with an event
-   (`docs/protocol.md`).
+5. **Emergency stop**: one button stops all input from the device and another resumes it (KEY1 and
+   KEY2; on the unit tried, the front button stopped and a second button resumed). A running
+   client is told with an event (`docs/protocol.md`); while stopped the device still answers
+   `ping` and refuses everything else with `stopped`.
 
 Where the server runs on a different machine from the target, the serial port has to be reachable
 from the server. From WSL2 that needs `usbipd` (or run the server on Windows); the device itself
