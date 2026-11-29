@@ -1084,6 +1084,7 @@ dependencies = [
  "esp-hal",
  "esp-println",
  "esp-rtos",
+ "esp-storage",
  "heapless 0.9.4",
  "hid-device-core",
  "static_cell",

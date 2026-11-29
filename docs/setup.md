@@ -124,6 +124,14 @@ pointer range is mapped onto (`hid_space`).
    client is told with an event (`docs/protocol.md`); while stopped the device still answers
    `ping` and refuses everything else with `stopped`.
 
+   **Settings menu**: hold KEY1 and KEY2 together for two seconds and the screen turns dark blue and
+   shows a menu. KEY1 moves the cursor (`>`), KEY2 chooses the row. Every screen ends with `EXIT`
+   (leave the menu), and every screen but the first also has `< BACK` (one screen up). Today the
+   menu has one setting, `ROTATION` (`0 DEG` or `180 DEG`, the one in force marked `*`); a choice
+   turns the screen at once, and `EXIT` writes it to the device's flash if it changed, so it survives
+   unplugging and a firmware update. The device is stopped while the menu is open and stays stopped
+   when it is left (the screen is red again): press KEY2 to resume. The menu needs no host.
+
 6. **Reaching more than one monitor (Windows target, optional)**: the absolute mouse covers the
    primary monitor only, and the relative mouse crosses over but is distorted by pointer
    acceleration (measurements in #27). The filter driver in [`drivers/mousevdesk`](../drivers/mousevdesk/README.md)

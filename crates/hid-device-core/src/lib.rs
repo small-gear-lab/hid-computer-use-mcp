@@ -9,10 +9,12 @@
 pub mod buttons;
 pub mod display;
 mod line;
+pub mod menu;
 pub mod program;
 pub mod report;
 mod reports;
 mod request;
+pub mod settings;
 
 use core::fmt::Write;
 

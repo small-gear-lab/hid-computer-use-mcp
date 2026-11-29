@@ -142,3 +142,56 @@ fn a_huge_timestamp_does_not_overflow() {
     let mut b = StopButtons::new();
     assert!(hold(&mut b, true, false, u64::MAX - 1_000, u64::MAX - 1, 10).len() <= 1);
 }
+
+#[test]
+fn held_says_which_buttons_are_down() {
+    let mut b = StopButtons::new();
+    hold(&mut b, true, false, 0, 100, 10);
+    assert_eq!(b.held(), (true, false));
+    hold(&mut b, true, true, 110, 300, 10);
+    assert_eq!(b.held(), (true, true));
+    hold(&mut b, false, false, 310, 500, 10);
+    assert_eq!(b.held(), (false, false));
+}
+
+/// Feeds the gesture a level every 10 ms; returns the times at which it fired.
+fn gesture(g: &mut MenuGesture, key1: bool, key2: bool, from: u64, to: u64) -> Vec<u64> {
+    (from..=to)
+        .step_by(10)
+        .filter(|t| g.update(key1, key2, *t))
+        .collect()
+}
+
+#[test]
+fn both_buttons_held_long_enough_open_the_menu_once() {
+    let mut g = MenuGesture::new();
+    let fired = gesture(&mut g, true, true, 0, 10_000);
+    assert_eq!(fired, vec![MENU_HOLD_MS]);
+}
+
+#[test]
+fn one_button_or_a_short_hold_never_opens_the_menu() {
+    let mut g = MenuGesture::new();
+    assert!(gesture(&mut g, true, false, 0, 10_000).is_empty());
+    assert!(gesture(&mut g, false, true, 10_010, 20_000).is_empty());
+    // both, but let go just before the time is up
+    assert!(gesture(&mut g, true, true, 20_010, 20_010 + MENU_HOLD_MS - 10).is_empty());
+}
+
+#[test]
+fn letting_go_of_one_button_starts_the_time_again() {
+    let mut g = MenuGesture::new();
+    assert!(gesture(&mut g, true, true, 0, MENU_HOLD_MS - 10).is_empty());
+    assert!(gesture(&mut g, true, false, MENU_HOLD_MS, MENU_HOLD_MS + 100).is_empty());
+    let start = MENU_HOLD_MS + 110;
+    let fired = gesture(&mut g, true, true, start, start + 5_000);
+    assert_eq!(fired, vec![start + MENU_HOLD_MS]);
+}
+
+#[test]
+fn the_gesture_can_fire_again_after_both_buttons_are_let_go() {
+    let mut g = MenuGesture::new();
+    assert_eq!(gesture(&mut g, true, true, 0, 3_000).len(), 1);
+    assert!(gesture(&mut g, false, false, 3_010, 3_100).is_empty());
+    assert_eq!(gesture(&mut g, true, true, 3_110, 6_000).len(), 1);
+}

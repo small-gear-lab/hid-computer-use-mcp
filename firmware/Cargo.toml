@@ -28,6 +28,8 @@ hid-device-core = { path = "../crates/hid-device-core" }
 esp-hal = { version = "~1.2.2", features = ["esp32s3", "unstable"] }
 esp-rtos = { version = "0.4.0", features = ["embassy", "esp32s3"] }
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32s3"] }
+# The settings are kept in flash (src/store.rs).
+esp-storage = { version = "0.10", features = ["esp32s3"] }
 embassy-executor = "0.10"
 embassy-time = "0.5"
 embassy-sync = "0.8"

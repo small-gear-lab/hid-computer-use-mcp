@@ -6,8 +6,9 @@
 //! Checked on a unit (photo of the screen): the scan direction (`MADCTL`) and the colour order are
 //! right, the text reads correctly. The row offset was first 52 and left the bottom row of the screen
 //! showing stale memory (a thin bright line); the first visible row is 53 in the usual landscape
-//! (`MADCTL` 0x60) and 52 with the picture turned half a turn (0xA0, used here). If a different unit shows
-//! the picture shifted, `COLUMN_OFFSET` and `ROW_OFFSET` are what to change.
+//! (`MADCTL` 0x60) and 52 with the picture turned half a turn (0xA0, the default here). The settings
+//! menu switches between the two. If a different unit shows the picture shifted, `COLUMN_OFFSET` and
+//! the row in `geometry` are what to change.
 
 use embassy_time::Timer;
 use esp_hal::Blocking;
@@ -17,14 +18,22 @@ use esp_hal::spi::Mode;
 use esp_hal::spi::master::{Config, Spi};
 use esp_hal::time::Rate;
 use hid_device_core::display::{self, HEIGHT, PIXELS, Status, WIDTH};
+use hid_device_core::settings::Rotation;
 
-/// Where the 240x135 window starts inside the controller's 320x240 memory, in landscape.
+/// Where the 240x135 window starts inside the controller's 320x240 memory, in landscape. The
+/// column is the same either way up (320 - (40 + 240) = 40); the row is not, see `geometry`.
 const COLUMN_OFFSET: u16 = 40;
-const ROW_OFFSET: u16 = 52;
-/// Memory access control: rows and columns exchanged (landscape), mirrored in y, RGB order. This
-/// is the picture turned half a turn from the usual landscape (0x60); the first visible row moves
-/// from 53 to 52 with it (240 - (53 + 135)).
-const MADCTL: u8 = 0xA0;
+
+/// Memory access control and the first visible row for a rotation. `Normal` is the picture as it has
+/// always been drawn (0xA0: rows and columns exchanged, mirrored in y, RGB order, first row 52);
+/// `Flipped` is the same turned half a turn (0x60, the usual landscape), where the first visible row
+/// moves to 53 (240 - (52 + 135)).
+fn geometry(rotation: Rotation) -> (u8, u16) {
+    match rotation {
+        Rotation::Normal => (0xA0, 52),
+        Rotation::Flipped => (0x60, 53),
+    }
+}
 
 /// The backlight is lit when the pin is high. Measured on a unit; the schematic shows a PMOS in
 /// the path, which suggested the opposite, so the polarity stays one constant.
@@ -50,6 +59,8 @@ pub struct Panel {
     dc: Output<'static>,
     reset: Output<'static>,
     backlight: Output<'static>,
+    /// First visible row of the window, for the rotation the panel was last set to.
+    row_offset: u16,
 }
 
 pub struct Pins {
@@ -79,6 +90,7 @@ impl Panel {
             reset: Output::new(pins.reset, Level::High, out),
             // Started off; `backlight` turns it on once the first picture is in the panel.
             backlight: Output::new(pins.backlight, Level::Low, out),
+            row_offset: geometry(Rotation::default()).1,
         }
     }
 
@@ -93,8 +105,16 @@ impl Panel {
         self.cs.set_high();
     }
 
-    /// Resets and starts the panel. Waits with timers, so USB keeps being served meanwhile.
-    pub async fn init(&mut self) {
+    /// Turns the picture. What is on the panel stays as it was until the next `draw`.
+    pub fn set_rotation(&mut self, rotation: Rotation) {
+        let (madctl, row_offset) = geometry(rotation);
+        self.row_offset = row_offset;
+        self.command(MADCTL_REG, &[madctl]);
+    }
+
+    /// Resets and starts the panel, turned as `rotation` says. Waits with timers, so USB keeps being
+    /// served meanwhile.
+    pub async fn init(&mut self, rotation: Rotation) {
         self.reset.set_low();
         Timer::after_millis(20).await;
         self.reset.set_high();
@@ -104,7 +124,7 @@ impl Panel {
         self.command(SLPOUT, &[]);
         Timer::after_millis(120).await;
         self.command(COLMOD, &[0x55]); // 16 bits per pixel
-        self.command(MADCTL_REG, &[MADCTL]);
+        self.set_rotation(rotation);
         self.command(INVON, &[]); // these panels are wired inverted
         self.command(NORON, &[]);
         Timer::after_millis(10).await;
@@ -128,8 +148,8 @@ impl Panel {
         status.render(frame);
         let x0 = COLUMN_OFFSET;
         let x1 = COLUMN_OFFSET + WIDTH as u16 - 1;
-        let y0 = ROW_OFFSET;
-        let y1 = ROW_OFFSET + HEIGHT as u16 - 1;
+        let y0 = self.row_offset;
+        let y1 = self.row_offset + HEIGHT as u16 - 1;
         self.command(
             CASET,
             &[(x0 >> 8) as u8, x0 as u8, (x1 >> 8) as u8, x1 as u8],

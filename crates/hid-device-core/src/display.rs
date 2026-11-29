@@ -10,6 +10,8 @@ use core::fmt::Write;
 
 use heapless::String;
 
+use crate::menu::Menu;
+
 pub const WIDTH: usize = 240;
 pub const HEIGHT: usize = 135;
 /// Pixels in a frame.
@@ -27,6 +29,8 @@ pub const RED: u16 = 0xF800;
 pub const GREEN: u16 = 0x07E0;
 pub const CYAN: u16 = 0x07FF;
 pub const YELLOW: u16 = 0xFFE0;
+/// Dark blue, the settings menu's background.
+pub const MENU_BACKGROUND: u16 = 0x0008;
 
 /// What the screen reflects.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,6 +43,8 @@ pub struct Status {
     pub commands: u32,
     /// The battery as the power-management chip reports it; `None` until it has answered.
     pub power: Option<Power>,
+    /// The settings menu, when it is open: it takes the whole screen.
+    pub menu: Option<Menu>,
 }
 
 /// The battery and its charger.
@@ -129,6 +135,9 @@ impl Power {
 fn glyph(c: char) -> [u8; 5] {
     match c.to_ascii_uppercase() {
         '!' => [0x00, 0x00, 0x5F, 0x00, 0x00],
+        '*' => [0x14, 0x08, 0x3E, 0x08, 0x14],
+        '<' => [0x08, 0x14, 0x22, 0x41, 0x00],
+        '>' => [0x41, 0x22, 0x14, 0x08, 0x00],
         '%' => [0x23, 0x13, 0x08, 0x64, 0x62],
         '-' => [0x08, 0x08, 0x08, 0x08, 0x08],
         '.' => [0x00, 0x60, 0x60, 0x00, 0x00],
@@ -245,10 +254,24 @@ impl Status {
     /// Draws the whole screen into `frame` (`PIXELS` long).
     pub fn render(&self, frame: &mut [u16]) {
         assert!(frame.len() >= PIXELS, "the frame is {PIXELS} pixels");
+        if let Some(menu) = &self.menu {
+            return render_menu(menu, frame);
+        }
         frame[..PIXELS].fill(self.background());
         for (i, (line, color)) in self.lines().iter().enumerate() {
             draw_text(frame, MARGIN, MARGIN + i * LINE_H, line, *color);
         }
+    }
+}
+
+/// The settings menu: a title, then the rows of the screen, the one under the cursor in yellow. The
+/// background is blue-ish dark so it cannot be taken for the status screen (black or red).
+fn render_menu(menu: &Menu, frame: &mut [u16]) {
+    frame[..PIXELS].fill(MENU_BACKGROUND);
+    draw_text(frame, MARGIN, MARGIN, menu.title(), CYAN);
+    for (i, row) in menu.rows().iter().enumerate() {
+        let color = if row.selected { YELLOW } else { WHITE };
+        draw_text(frame, MARGIN, MARGIN + (i + 1) * LINE_H, &row.text, color);
     }
 }
 
@@ -325,6 +348,7 @@ mod tests {
             stopped: true,
             commands: 1234,
             power: None,
+            menu: None,
         }
         .lines();
         assert_eq!(busy[1].0.as_str(), "USB: HOST OK");
@@ -350,6 +374,7 @@ mod tests {
                 usb: true,
                 charging: true,
             }),
+            menu: None,
         });
         let last_line_bottom = MARGIN + 4 * LINE_H + 7 * SCALE;
         assert!(last_line_bottom < HEIGHT);
@@ -431,7 +456,7 @@ mod tests {
         assert_eq!(glyph('~'), [0; 5]);
         assert_eq!(glyph('a'), glyph('A'));
         assert_eq!(glyph(' '), [0; 5]);
-        for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:!-./%".chars() {
+        for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:!-./%*<>".chars() {
             assert_ne!(glyph(c), [0; 5], "{c}");
         }
     }
@@ -452,12 +477,45 @@ mod tests {
             "70% 3.95V CHARGING",
             "100% 4.20V FULL",
             "15% 3.71V BATTERY",
+            // the settings menu
+            "SETTINGS",
+            "> ROTATION",
+            "  180 DEG *",
+            "  < BACK",
+            "  EXIT",
         ];
         for line in lines {
             for c in line.chars().filter(|c| *c != ' ') {
                 assert_ne!(glyph(c), [0; 5], "no glyph for {c:?} in {line:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_menu_takes_the_whole_screen_and_marks_the_cursor_row() {
+        use crate::menu::Event;
+        use crate::settings::Settings;
+        let mut menu = Menu::open(Settings::default());
+        menu.press(Event::Next); // the cursor is on EXIT, the second row
+        let f = frame(Status {
+            menu: Some(menu),
+            // a stopped device still shows the menu, not the red screen
+            stopped: true,
+            ..Status::default()
+        });
+        assert_eq!(pixel(&f, WIDTH - 1, HEIGHT - 1), MENU_BACKGROUND);
+        assert_eq!(pixel(&f, 0, 0), MENU_BACKGROUND);
+        let title = (MARGIN, MARGIN);
+        assert!(has_ink(&f, title.1, title.1 + 7 * SCALE, MENU_BACKGROUND));
+        // the cursor row (the third line down) is yellow, the first row white
+        let colours = |line: usize| {
+            (line * LINE_H..(line + 1) * LINE_H)
+                .flat_map(|y| (0..WIDTH).map(move |x| (x, y)))
+                .map(|(x, y)| pixel(&f, x, y))
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert!(colours(2).contains(&YELLOW) && !colours(2).contains(&WHITE));
+        assert!(colours(1).contains(&WHITE) && !colours(1).contains(&YELLOW));
     }
 
     #[test]

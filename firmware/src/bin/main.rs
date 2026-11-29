@@ -10,15 +10,18 @@
 //! and read low when pressed.
 //!
 //! The screen (`display.rs`) shows whether a host is connected, whether the stop is engaged and
-//! how many requests were handled; its panel settings have not been confirmed on a unit yet.
+//! how many requests were handled. Holding both buttons for two seconds opens a settings menu
+//! (screen rotation), whose choices are kept in flash (`store.rs`).
 
 #![no_std]
 #![no_main]
 
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::cell::Cell;
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either3, select3};
+use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex;
@@ -37,13 +40,15 @@ use esp_hal::i2c::master::{Config as I2cConfig, I2c};
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::usb::otg::Usb;
 use esp_hal::usb::otg::embassy_usb_device::{Config as OtgConfig, Driver};
-use hid_device_core::buttons::{ButtonAction, StopButtons};
+use hid_device_core::buttons::{ButtonAction, MenuGesture, StopButtons};
 use hid_device_core::display::{PIXELS, Power, Status};
+use hid_device_core::menu::{Event as MenuEvent, Menu, Outcome as MenuOutcome};
 use hid_device_core::program::{Program, Recorder, Step};
 use hid_device_core::report::{
     KEYBOARD_DESCRIPTOR, KEYBOARD_REPORT_LEN, MOUSE_REPORT_ID, POINTER_DESCRIPTOR,
     POINTER_REPORT_MAX, REL_MOUSE_REPORT_ID,
 };
+use hid_device_core::settings::{Rotation, Settings};
 use hid_device_core::{Device, HidReports, Line, LineReader, Reply};
 use static_cell::StaticCell;
 
@@ -51,6 +56,8 @@ use static_cell::StaticCell;
 mod display;
 #[path = "../pm1.rs"]
 mod pm1;
+#[path = "../store.rs"]
+mod store;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -121,6 +128,25 @@ static HOST_CONNECTED: AtomicBool = AtomicBool::new(false);
 
 /// Requests handled since power-up (for the screen).
 static COMMANDS: AtomicU32 = AtomicU32::new(0);
+
+/// The settings menu while it is open (it takes over the buttons and the screen).
+static MENU: BlockingMutex<CriticalSectionRawMutex, Cell<Option<Menu>>> =
+    BlockingMutex::new(Cell::new(None));
+
+/// How the screen is turned: 0 = `Rotation::Normal`, 1 = `Rotation::Flipped`. The screen task turns
+/// the panel when this changes.
+static ROTATION: AtomicU8 = AtomicU8::new(0);
+
+fn set_rotation(rotation: Rotation) {
+    ROTATION.store(rotation as u8, Ordering::Relaxed);
+}
+
+fn rotation() -> Rotation {
+    match ROTATION.load(Ordering::Relaxed) {
+        1 => Rotation::Flipped,
+        _ => Rotation::Normal,
+    }
+}
 
 /// Lines the device volunteers (stop and resume events), written out by the CDC task.
 static EVENTS: Channel<CriticalSectionRawMutex, Reply, 4> = Channel::new();
@@ -305,38 +331,83 @@ async fn cdc_task(
     }
 }
 
+/// The emergency stop: first the flag, so a program being played stops at once; then the device
+/// state; then the releases, which are allowed to play while stopped.
+async fn engage_stop() {
+    STOPPED.store(true, Ordering::SeqCst);
+    let (event, program) = {
+        let mut guard = CORE.lock().await;
+        let core = guard.as_mut().expect("initialised in main");
+        let mut event = Reply::new();
+        core.device.press_stop(&mut core.reports, &mut event);
+        (event, core.reports.usb().take())
+    };
+    play(program).await;
+    let _ = EVENTS.try_send(event);
+}
+
+async fn resume() {
+    let event = {
+        let mut guard = CORE.lock().await;
+        let core = guard.as_mut().expect("initialised in main");
+        let mut event = Reply::new();
+        core.device.release_stop(&mut event);
+        event
+    };
+    STOPPED.store(false, Ordering::SeqCst);
+    let _ = EVENTS.try_send(event);
+}
+
+/// KEY1 stops and KEY2 resumes; both held for two seconds open the settings menu, where KEY1 moves
+/// the cursor and KEY2 chooses (`hid_device_core::menu`). The menu opens with the device stopped and
+/// leaves it stopped, so nothing is sent to the target while it is used, and KEY2 resumes afterwards.
 #[embassy_executor::task]
-async fn button_task(key1: Input<'static>, key2: Input<'static>) -> ! {
+async fn button_task(key1: Input<'static>, key2: Input<'static>, mut store: store::Store) -> ! {
     let mut buttons = StopButtons::new();
+    let mut gesture = MenuGesture::new();
+    let mut settings = Settings {
+        rotation: rotation(),
+    };
     loop {
         // Pressed = low (external pull-up, switch to ground).
-        match buttons.update(key1.is_low(), key2.is_low(), now_ms()) {
-            Some(ButtonAction::Stop) => {
-                // First the flag, so a program being played stops at once; then the device
-                // state; then the releases, which are allowed to play while stopped.
-                STOPPED.store(true, Ordering::SeqCst);
-                let (event, program) = {
-                    let mut guard = CORE.lock().await;
-                    let core = guard.as_mut().expect("initialised in main");
-                    let mut event = Reply::new();
-                    core.device.press_stop(&mut core.reports, &mut event);
-                    (event, core.reports.usb().take())
+        let action = buttons.update(key1.is_low(), key2.is_low(), now_ms());
+        let (held1, held2) = buttons.held();
+        let opened = gesture.update(held1, held2, now_ms());
+        match MENU.lock(|menu| menu.get()) {
+            Some(mut menu) => {
+                let event = match action {
+                    Some(ButtonAction::Stop) => Some(MenuEvent::Next),
+                    Some(ButtonAction::Resume) => Some(MenuEvent::Select),
+                    None => None,
                 };
-                play(program).await;
-                let _ = EVENTS.try_send(event);
+                if let Some(event) = event {
+                    match menu.press(event) {
+                        MenuOutcome::None => MENU.lock(|m| m.set(Some(menu))),
+                        MenuOutcome::Changed => {
+                            // Turn the screen now, so the choice can be seen.
+                            set_rotation(menu.settings().rotation);
+                            MENU.lock(|m| m.set(Some(menu)));
+                        }
+                        MenuOutcome::Exit { save } => {
+                            MENU.lock(|m| m.set(None));
+                            if save {
+                                settings = menu.settings();
+                                let _saved = store.save(&settings);
+                                trace!("settings: saved = {}", _saved);
+                            }
+                        }
+                    }
+                }
             }
-            Some(ButtonAction::Resume) => {
-                let event = {
-                    let mut guard = CORE.lock().await;
-                    let core = guard.as_mut().expect("initialised in main");
-                    let mut event = Reply::new();
-                    core.device.release_stop(&mut event);
-                    event
-                };
-                STOPPED.store(false, Ordering::SeqCst);
-                let _ = EVENTS.try_send(event);
+            None if opened => {
+                engage_stop().await;
+                MENU.lock(|m| m.set(Some(Menu::open(settings))));
             }
-            None => {}
+            None => match action {
+                Some(ButtonAction::Stop) => engage_stop().await,
+                Some(ButtonAction::Resume) => resume().await,
+                None => {}
+            },
         }
         Timer::after_millis(10).await;
     }
@@ -350,7 +421,8 @@ async fn display_task(
     frame: &'static mut [u16; PIXELS],
     bytes: &'static mut [u8; 2 * display::CHUNK_PIXELS],
 ) -> ! {
-    panel.init().await;
+    let mut turned = rotation();
+    panel.init(turned).await;
     // The first picture goes in with the backlight off, and the backlight comes on after it, so
     // the panel's memory is never seen full of noise.
     let first = Status::default();
@@ -366,7 +438,14 @@ async fn display_task(
             stopped: STOPPED.load(Ordering::SeqCst),
             commands: COMMANDS.load(Ordering::Relaxed),
             power,
+            menu: MENU.lock(|menu| menu.get()),
         };
+        // A new rotation turns the panel, and the whole picture has to be drawn again.
+        if rotation() != turned {
+            turned = rotation();
+            panel.set_rotation(turned);
+            shown = None;
+        }
         if shown != Some(status) {
             panel.draw(&status, frame, bytes);
             shown = Some(status);
@@ -384,6 +463,15 @@ async fn main(spawner: Spawner) -> ! {
     let timg0 = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
     trace!("boot: esp_rtos::start done");
+
+    // The settings kept in flash (the screen's rotation), read before anything is drawn.
+    let mut store = store::Store::new(peripherals.FLASH);
+    let settings = store.load();
+    set_rotation(settings.rotation);
+    trace!(
+        "settings: rotation flipped = {}",
+        settings.rotation == Rotation::Flipped
+    );
 
     // The buttons have external pull-ups, so no internal pull is needed.
     let input = InputConfig::default().with_pull(Pull::None);
@@ -484,7 +572,7 @@ async fn main(spawner: Spawner) -> ! {
     let (sender, receiver) = cdc.split();
     spawner.spawn(usb_task(usb_device).unwrap());
     spawner.spawn(cdc_task(sender, receiver).unwrap());
-    spawner.spawn(button_task(key1, key2).unwrap());
+    spawner.spawn(button_task(key1, key2, store).unwrap());
 
     // The M5PM1 switches the rail the LCD is on; do it before the panel is started.
     let mut i2c = I2c::new(peripherals.I2C0, I2cConfig::default())
