@@ -9,12 +9,13 @@
 //! KEY1 = GPIO11 (emergency stop), KEY2 = GPIO12 (resume). The buttons have external pull-ups
 //! and read low when pressed.
 //!
-//! This has not been run on a device yet.
+//! The screen (`display.rs`) shows whether a host is connected, whether the stop is engaged and
+//! how many requests were handled; its panel settings have not been confirmed on a unit yet.
 
 #![no_std]
 #![no_main]
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either3, select3};
@@ -34,12 +35,16 @@ use esp_hal::timer::timg::TimerGroup;
 use esp_hal::usb::otg::Usb;
 use esp_hal::usb::otg::embassy_usb_device::{Config as OtgConfig, Driver};
 use hid_device_core::buttons::{ButtonAction, StopButtons};
+use hid_device_core::display::{PIXELS, Status};
 use hid_device_core::program::{Program, Recorder, Step};
 use hid_device_core::report::{
     KEYBOARD_DESCRIPTOR, KEYBOARD_REPORT_LEN, MOUSE_DESCRIPTOR, MOUSE_REPORT_LEN,
 };
 use hid_device_core::{Device, HidReports, Line, LineReader, Reply};
 use static_cell::StaticCell;
+
+#[path = "../display.rs"]
+mod display;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -94,6 +99,12 @@ static WRITERS: Mutex<CriticalSectionRawMutex, Option<Writers>> = Mutex::new(Non
 /// drops the rest of its presses at the next step.
 static STOPPED: AtomicBool = AtomicBool::new(false);
 
+/// A program has the serial port open (for the screen).
+static HOST_CONNECTED: AtomicBool = AtomicBool::new(false);
+
+/// Requests handled since power-up (for the screen).
+static COMMANDS: AtomicU32 = AtomicU32::new(0);
+
 /// Lines the device volunteers (stop and resume events), written out by the CDC task.
 static EVENTS: Channel<CriticalSectionRawMutex, Reply, 4> = Channel::new();
 
@@ -123,6 +134,7 @@ async fn play(mut program: Program) {
 
 /// Handles one request line: works the command out, plays it, and returns the response.
 async fn handle(line: &[u8]) -> Reply {
+    COMMANDS.fetch_add(1, Ordering::Relaxed);
     let mut reply = Reply::new();
     let program = {
         let mut guard = CORE.lock().await;
@@ -180,6 +192,7 @@ async fn cdc_task(
     loop {
         receiver.wait_connection().await;
         sender.wait_connection().await;
+        HOST_CONNECTED.store(true, Ordering::Relaxed);
         let mut lines = LineReader::new();
 
         'connected: loop {
@@ -230,6 +243,7 @@ async fn cdc_task(
                 }
             }
         }
+        HOST_CONNECTED.store(false, Ordering::Relaxed);
         release_everything(true).await;
     }
 }
@@ -268,6 +282,29 @@ async fn button_task(key1: Input<'static>, key2: Input<'static>) -> ! {
             None => {}
         }
         Timer::after_millis(10).await;
+    }
+}
+
+/// Keeps the screen in step with the device: redraws only when something shown has changed.
+#[embassy_executor::task]
+async fn display_task(
+    mut panel: display::Panel,
+    frame: &'static mut [u16; PIXELS],
+    bytes: &'static mut [u8; 2 * display::CHUNK_PIXELS],
+) -> ! {
+    panel.init().await;
+    let mut shown: Option<Status> = None;
+    loop {
+        let status = Status {
+            host: HOST_CONNECTED.load(Ordering::Relaxed),
+            stopped: STOPPED.load(Ordering::SeqCst),
+            commands: COMMANDS.load(Ordering::Relaxed),
+        };
+        if shown != Some(status) {
+            panel.draw(&status, frame, bytes);
+            shown = Some(status);
+        }
+        Timer::after_millis(200).await;
     }
 }
 
@@ -362,6 +399,26 @@ async fn main(spawner: Spawner) -> ! {
     spawner.spawn(usb_task(usb_device).unwrap());
     spawner.spawn(cdc_task(sender, receiver).unwrap());
     spawner.spawn(button_task(key1, key2).unwrap());
+
+    static FRAME: StaticCell<[u16; PIXELS]> = StaticCell::new();
+    static PANEL_BYTES: StaticCell<[u8; 2 * display::CHUNK_PIXELS]> = StaticCell::new();
+    let panel = display::Panel::new(display::Pins {
+        spi: peripherals.SPI2,
+        sck: peripherals.GPIO40,
+        mosi: peripherals.GPIO39,
+        cs: peripherals.GPIO41,
+        dc: peripherals.GPIO45,
+        reset: peripherals.GPIO21,
+        backlight: peripherals.GPIO38,
+    });
+    spawner.spawn(
+        display_task(
+            panel,
+            FRAME.init([0; PIXELS]),
+            PANEL_BYTES.init([0; 2 * display::CHUNK_PIXELS]),
+        )
+        .unwrap(),
+    );
 
     loop {
         Timer::after(Duration::from_secs(3600)).await;
