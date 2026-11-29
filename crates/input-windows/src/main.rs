@@ -80,6 +80,8 @@ enum Command {
     Type { text: String },
     /// Print the pointer position as JSON, in virtual-desktop pixels.
     Cursor,
+    /// Print the window that has the keyboard focus as JSON: pid, executable path, title.
+    Foreground,
 }
 
 fn main() -> ExitCode {
@@ -108,15 +110,34 @@ fn events_for(command: Command, desktop: &Rect) -> Result<Option<Vec<plan::Event
         Command::Scroll { dx, dy } => plan::scroll(dx, dy),
         Command::Key { combo } => plan::key(&combo)?,
         Command::Type { text } => plan::text(&text),
-        Command::Cursor => return Ok(None),
+        Command::Cursor | Command::Foreground => return Ok(None),
     }))
+}
+
+#[cfg(windows)]
+enum Kind {
+    Foreground,
+    Other,
 }
 
 #[cfg(windows)]
 fn run(command: Command) -> Result<(), String> {
     win::init();
+    let command_kind = if matches!(command, Command::Foreground) {
+        Kind::Foreground
+    } else {
+        Kind::Other
+    };
     match events_for(command, &win::virtual_desktop())? {
         Some(events) => win::send(&events),
+        None if matches!(command_kind, Kind::Foreground) => {
+            let json = match win::foreground() {
+                Some(f) => serde_json::json!({"pid": f.pid, "path": f.path, "title": f.title}),
+                None => serde_json::Value::Null,
+            };
+            println!("{json}");
+            Ok(())
+        }
         None => {
             let p = win::cursor()?;
             println!(r#"{{"x":{},"y":{}}}"#, p.x, p.y);
