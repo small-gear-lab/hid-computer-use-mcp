@@ -431,3 +431,18 @@ fn the_emergency_stop_releases_through_the_reports() {
         "the button is released the moment the stop is pressed"
     );
 }
+
+#[test]
+fn a_move_to_the_exact_corner_is_never_an_all_zero_report() {
+    // Windows ignores an all-zero report, so the pointer would stay put (measured on a unit).
+    let mut h = hid();
+    h.mouse_move(0, 0);
+    assert_eq!(out(&mut h), vec![Out::Mouse(mouse_report(0, 0, 1, 0, 0))]);
+    // Elsewhere, and with a button held, the position is exactly what was asked for.
+    h.mouse_move(0, 5);
+    assert_eq!(out(&mut h), vec![Out::Mouse(mouse_report(0, 0, 5, 0, 0))]);
+    h.mouse_button(Button::Left, true);
+    out(&mut h);
+    h.mouse_move(0, 0);
+    assert_eq!(out(&mut h), vec![Out::Mouse(mouse_report(1, 0, 0, 0, 0))]);
+}

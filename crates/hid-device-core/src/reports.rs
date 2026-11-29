@@ -80,6 +80,14 @@ impl<U: UsbOut> HidReports<U> {
 
 impl<U: UsbOut> Hid for HidReports<U> {
     fn mouse_move(&mut self, x: u16, y: u16) {
+        // A report that is all zeros (no button, (0, 0), no wheel) is ignored by Windows: the
+        // pointer stays where it was (measured on a real unit). One step off the corner is
+        // not visible (1/32768 of the range) and makes the report count.
+        let y = if x == 0 && y == 0 && self.buttons == 0 {
+            1
+        } else {
+            y
+        };
         self.x = x;
         self.y = y;
         self.send_mouse(0, 0);
