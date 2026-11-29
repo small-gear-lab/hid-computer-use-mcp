@@ -69,7 +69,7 @@ at the helpers. Then register the server with your MCP client, for example:
 ```json
 {
   "mcpServers": {
-    "computer-use": {
+    "hid-computer-use": {
       "command": "/path/to/hid-computer-use-mcp",
       "args": ["--config", "/path/to/config.toml", "--profile", "windows-from-wsl"]
     }

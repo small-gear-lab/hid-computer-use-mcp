@@ -63,7 +63,7 @@ For a client that takes a JSON server list:
 ```json
 {
   "mcpServers": {
-    "computer-use": {
+    "hid-computer-use": {
       "command": "/path/to/hid-computer-use-mcp",
       "args": ["--config", "/path/to/config.toml", "--profile", "windows-from-wsl"]
     }
@@ -78,8 +78,9 @@ server running in WSL2 cannot open (unless the device is passed through with `us
 Windows build of the server instead (`cargo build --release -p computer-use-mcp` on Windows gives
 `hid-computer-use-mcp.exe`); a client in WSL2 can start it through interop, and the Windows server
 reads a configuration with Windows paths (write them as TOML literal strings, `'C:\tools\capture.exe'`,
-so the backslashes need no escaping). For example, in Claude Code: `claude mcp add computer-use --
-/mnt/c/tools/hid-computer-use-mcp.exe --config C:\tools\config.toml --profile windows-via-hid`.
+so the backslashes need no escaping). For example, in Claude Code: `claude mcp add hid-computer-use --
+/mnt/c/tools/hid-computer-use-mcp.exe --config C:\tools\config.toml --profile windows-via-hid`
+(Claude Code reserves the name `computer-use`, so the server is registered as `hid-computer-use`).
 Started this way, with a profile that has `hid_serial` input, `capture.exe` and `ime_command`, the server
 answered `initialize`, listed its eleven tools and ran `list_monitors` and `ime_state` over stdio.
 
