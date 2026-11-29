@@ -37,4 +37,17 @@ else
   printf '\n==> skipped the native Windows run (PowerShell / wslpath not found)\n' >&2
 fi
 
+# Firmware (firmware/, its own workspace for the Xtensa target). It needs the `esp` toolchain,
+# built from esp-rs/rust (see docs/firmware/toolchain.md), and a linker named
+# xtensa-esp32s3-elf-gcc on PATH, so it runs only where those exist and CI skips it.
+# Formatting uses stable rustfmt (the esp toolchain has none); there is no clippy for it yet.
+if rustup toolchain list 2>/dev/null | grep -q '^esp' && command -v xtensa-esp32s3-elf-gcc >/dev/null 2>&1; then
+  step "[firmware] cargo fmt --check"
+  (cd firmware && cargo +stable fmt --check)
+  step "[firmware] cargo build --release (xtensa-esp32s3-none-elf)"
+  (cd firmware && cargo build --release)
+else
+  printf '\n==> skipped the firmware build (needs the esp toolchain and xtensa-esp32s3-elf-gcc on PATH)\n' >&2
+fi
+
 printf '\nAll checks passed.\n'
