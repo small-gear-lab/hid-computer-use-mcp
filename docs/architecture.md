@@ -87,7 +87,7 @@ elevated program (`crates/mcp-server/tests/real_uac.rs`, an ignored test): `capt
 "invalid handle" (0x80070006), `input.exe foreground` prints `null`, `input.exe` cannot send anything
 (`SendInput sent 0 of 4 events (error 5)`), and the USB device answers it: Alt+Y pressed "Yes" and the
 elevated program ran. So a model that gets a screenshot error and no focused window may be in front
-of a UAC prompt or the sign-in screen, which it cannot see; only the device reaches it, and only by
+of a UAC prompt or the sign-in screen, which it cannot see (`capture.exe` says so in its error); only the device reaches it, and only by
 keys (Alt+Y, Esc), because the buttons cannot be seen to be clicked. `allow_windows` refuses there
 (no focused window can be read, and unknown means refuse), so answering a prompt through a profile
 that has it needs a decision by the person.

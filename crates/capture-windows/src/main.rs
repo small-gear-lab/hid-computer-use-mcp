@@ -32,6 +32,28 @@ struct Args {
     output: Option<std::path::PathBuf>,
 }
 
+/// Windows answers "invalid handle" for this HRESULT (`E_HANDLE`, 0x80070006), whatever the language of
+/// the message that goes with it.
+const INVALID_HANDLE: &str = "0x80070006";
+
+/// The text of a failed capture. While the secure desktop is up (measured with a UAC prompt; the sign-in
+/// screen is the same kind of desktop) nothing in the user's session can capture the screen, and Windows
+/// says only "invalid handle". The model reads this text and sees nothing else, so it is told what it
+/// probably means and what can be done: the USB HID device is the one thing that reaches that desktop.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn capture_failure(error: &str) -> String {
+    if error.contains(INVALID_HANDLE) {
+        format!(
+            "capturing: {error}. This is what Windows answers while the secure desktop is showing, \
+             such as a UAC prompt (or the sign-in screen): it cannot be captured, and software input \
+             does not reach it either. Only the USB HID device does, by keys: for a UAC prompt Alt+Y \
+             is \"Yes\" and Esc cancels"
+        )
+    } else {
+        format!("capturing: {error}")
+    }
+}
+
 fn main() -> ExitCode {
     match run(Args::parse()) {
         Ok(()) => ExitCode::SUCCESS,
@@ -93,7 +115,7 @@ fn run(args: Args) -> Result<(), String> {
 
     let img = monitor
         .capture_image()
-        .map_err(|e| format!("capturing: {e}"))?;
+        .map_err(|e| capture_failure(&e.to_string()))?;
 
     let mut png = Vec::new();
     let Format::Png = args.format;
@@ -110,4 +132,33 @@ fn run(args: Args) -> Result<(), String> {
             .map_err(|e| format!("writing stdout: {e}"))?,
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_invalid_handle_is_explained_as_the_secure_desktop() {
+        // the English and the Japanese text of the same error, as xcap hands it over
+        for error in [
+            "The handle is invalid. (0x80070006)",
+            "ハンドルが無効です。 (0x80070006)",
+        ] {
+            let text = capture_failure(error);
+            assert!(text.starts_with(&format!("capturing: {error}")), "{text}");
+            assert!(text.contains("secure desktop"), "{text}");
+            assert!(text.contains("UAC"), "{text}");
+            assert!(text.contains("USB HID device"), "{text}");
+        }
+    }
+
+    #[test]
+    fn other_failures_are_left_as_they_are() {
+        assert_eq!(
+            capture_failure("Access is denied. (0x80070005)"),
+            "capturing: Access is denied. (0x80070005)"
+        );
+        assert_eq!(capture_failure("boom"), "capturing: boom");
+    }
 }
