@@ -101,8 +101,8 @@ be told to enter download mode over I2C (`CMD` = 11 in the command register).
 - **Battery** (M5PM1 registers): `PWR_SRC` 0x04 (bit 2 battery present, bit 0 USB power present),
   `VBAT_L/H` 0x22/0x23 (millivolts), and the charger's status pin on the M5PM1's GPIO0
   (`PYG0_CHG_STAT`), read through `GPIO_IN` 0x12. The firmware takes **low as charging** (with USB
-  present); that polarity is not confirmed yet. Seen on the unit with USB present and a full
-  battery: `4.19V FULL` (USB present, charger not charging).
+  present). Seen on the units with USB present: a full battery shows `4.19V FULL` (charger not
+  charging), and a battery below full shows `35% CHARGING`, so the polarity is right.
 
 ## Settings kept in flash
 
@@ -145,5 +145,4 @@ needs the download mode (the button); on the screen, the battery line with its `
 (opening it with both buttons, the rotation and the brightness steps, and that the settings are kept
 after unplugging).
 
-Still open: `WDT_CNT` reading 0 (not read); the polarity of the charger pin, that is whether `CHARGING`
-is shown at the right time (needs a battery below full with USB connected).
+Still open: `WDT_CNT` reading 0 (not read).
