@@ -77,3 +77,29 @@ memory and is expected.
 `scripts/check.sh` builds the firmware when the `esp` toolchain and `xtensa-esp32s3-elf-gcc` are
 present and skips it otherwise (CI does not have them). The `esp` toolchain has no `rustfmt`, so
 formatting uses stable rustfmt (`cargo +stable fmt`).
+
+## 4. Flashing
+
+Flashing is done with [`espflash`](https://github.com/esp-rs/espflash). When the firmware is
+built in WSL2, the simplest route needs no USB passthrough (and so no `usbipd` and no
+administrator rights): run the **Windows** build of `espflash` on the ELF that WSL2 built. The
+device then appears as a COM port on the Windows side.
+
+1. Download `espflash-x86_64-pc-windows-msvc.zip` from the
+   [releases](https://github.com/esp-rs/espflash/releases), compare its SHA-256 with the digest
+   GitHub shows for the asset, and unzip `espflash.exe` somewhere in your user directory.
+2. Convert the ELF without touching a device, to check the whole path:
+
+   ```sh
+   espflash.exe save-image --chip esp32s3 --merge \\wsl.localhost\<distro>\...\hid-device-firmware out.bin
+   ```
+
+   `wslpath -w <path>` gives the Windows form of a WSL2 path. The merged image holds the second
+   stage bootloader at 0x0, the partition table at 0x8000 and the application at 0x10000; both
+   the bootloader and the partition table come with `espflash`, so there is nothing to build for
+   them (the bootloader is an ESP-IDF binary).
+3. With the device connected: `espflash.exe board-info`, then **`espflash.exe read-flash` to keep
+   a copy of the factory firmware**, then `espflash.exe flash <elf>`.
+
+Not tried yet: anything that needs the device, including how to enter download mode on the
+M5StickS3 and whether flashing works over the native USB port without a button press.
