@@ -5,7 +5,8 @@
 //!
 //! Checked on a unit (photo of the screen): the scan direction (`MADCTL`) and the colour order are
 //! right, the text reads correctly. The row offset was first 52 and left the bottom row of the screen
-//! showing stale memory (a thin bright line); the first visible row is 53. If a different unit shows
+//! showing stale memory (a thin bright line); the first visible row is 53 in the usual landscape
+//! (`MADCTL` 0x60) and 52 with the picture turned half a turn (0xA0, used here). If a different unit shows
 //! the picture shifted, `COLUMN_OFFSET` and `ROW_OFFSET` are what to change.
 
 use embassy_time::Timer;
@@ -19,9 +20,11 @@ use hid_device_core::display::{self, HEIGHT, PIXELS, Status, WIDTH};
 
 /// Where the 240x135 window starts inside the controller's 320x240 memory, in landscape.
 const COLUMN_OFFSET: u16 = 40;
-const ROW_OFFSET: u16 = 53;
-/// Memory access control: rows and columns exchanged (landscape), mirrored in x, RGB order.
-const MADCTL: u8 = 0x60;
+const ROW_OFFSET: u16 = 52;
+/// Memory access control: rows and columns exchanged (landscape), mirrored in y, RGB order. This
+/// is the picture turned half a turn from the usual landscape (0x60); the first visible row moves
+/// from 53 to 52 with it (240 - (53 + 135)).
+const MADCTL: u8 = 0xA0;
 
 /// The backlight is lit when the pin is high. Measured on a unit; the schematic shows a PMOS in
 /// the path, which suggested the opposite, so the polarity stays one constant.
