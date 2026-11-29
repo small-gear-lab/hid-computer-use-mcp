@@ -1,8 +1,10 @@
-//! A real-device test of what happens at a UAC prompt, which Windows shows on the *secure desktop*:
-//! can the screen be captured there, does software input reach it, and does the USB HID device?
+//! Real-device tests of what happens at a UAC prompt, which Windows shows on the *secure desktop*:
+//! can the screen be captured there, does software input reach it, and does the USB HID device? The
+//! prompt is asked for in two ways, `Start-Process -Verb RunAs` and Windows 11's `sudo` (which has to be
+//! enabled; it is read off the machine, and the test says so when it is not).
 //!
 //! The elevated program is harmless: it only writes whether it runs as an administrator into a file
-//! in the temp directory, which is also how the test sees that the prompt was answered. The test
+//! in the temp directory, which is also how the test sees that the prompt was answered. A test
 //! answers it with the device (Alt+Y, the "Yes" button) and, if that did not work, cancels it
 //! (Esc), so no prompt is left open. It needs the USB HID device, `input.exe`, `capture.exe` and an
 //! account that gets a Yes/No consent prompt (not a password prompt, and not "never notify"):
@@ -18,7 +20,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use computer_use_core::mock::{sample_monitors, MockCapture};
@@ -84,20 +86,28 @@ fn wait_for(path: &Path, seconds: u64) -> bool {
     path.exists()
 }
 
-#[test]
-#[ignore = "shows a UAC prompt and answers it with the USB HID device (set HID_SERIAL_PORT, INPUT_EXE and CAPTURE_EXE)"]
-fn the_uac_prompt_is_seen_and_answered_only_by_the_device() {
+/// Two prompts at once would answer each other's keys: the tests take turns.
+static ONE_PROMPT_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+/// A way of asking for consent to run the script elevated. It gets the script and the proof file, and
+/// returns the process it started at once (the prompt is then up).
+type Launch = dyn Fn(&Path, &Path) -> std::process::Child;
+
+fn answer_prompt(name: &str, launch: &Launch) {
+    let _one = ONE_PROMPT_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let port = std::env::var("HID_SERIAL_PORT").expect("set HID_SERIAL_PORT");
     let input_exe = std::env::var("INPUT_EXE").expect("set INPUT_EXE");
     let capture_exe = std::env::var("CAPTURE_EXE").expect("set CAPTURE_EXE");
 
-    let dir: PathBuf = std::env::temp_dir().join("hid-uac-test");
+    let dir: PathBuf = std::env::temp_dir().join(format!("hid-uac-test-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let script = dir.join("elevated.ps1");
     let proof = dir.join("proof.txt");
     std::fs::write(&script, ELEVATED_SCRIPT).unwrap();
-    eprintln!("pictures and files go to {}", dir.display());
+    eprintln!("[{name}] pictures and files go to {}", dir.display());
 
     let device = HidInput::new(
         HidClient::serial(port),
@@ -109,28 +119,15 @@ fn the_uac_prompt_is_seen_and_answered_only_by_the_device() {
     let before = capture(&capture_exe).expect("capturing the desktop before the prompt");
     std::fs::write(dir.join("1-before.png"), &before).unwrap();
     let (luma, size) = describe(&before);
-    eprintln!("before the prompt: {size:?}, mean brightness {luma:.1}");
+    eprintln!("[{name}] before the prompt: {size:?}, mean brightness {luma:.1}");
 
-    // The prompt: a harmless program is started with `runas`, which asks for consent.
-    let mut starter = Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-Command",
-            &format!(
-                "Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile','-File','{}','-Proof','{}'",
-                script.display(),
-                proof.display()
-            ),
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("start PowerShell");
+    // The prompt: a harmless program is started elevated, which asks for consent.
+    let mut starter = launch(&script, &proof);
     std::thread::sleep(Duration::from_secs(3));
 
     if proof.exists() {
         eprintln!(
-            "the elevated program ran without asking: this account is not prompted by UAC, so there is nothing to test"
+            "[{name}] the elevated program ran without asking: this account is not prompted by UAC, so there is nothing to test"
         );
         let _ = starter.wait();
         return;
@@ -139,7 +136,7 @@ fn the_uac_prompt_is_seen_and_answered_only_by_the_device() {
     // What the model could do at this moment: ask for the focused window, and take a screenshot.
     let focus = Command::new(&input_exe).arg("foreground").output().unwrap();
     eprintln!(
-        "input.exe foreground while the prompt is up: {}",
+        "[{name}] input.exe foreground while the prompt is up: {}",
         String::from_utf8_lossy(&focus.stdout).trim()
     );
     match capture(&capture_exe) {
@@ -147,11 +144,11 @@ fn the_uac_prompt_is_seen_and_answered_only_by_the_device() {
             std::fs::write(dir.join("2-during-prompt.png"), &png).unwrap();
             let (luma, size) = describe(&png);
             eprintln!(
-                "during the prompt: {size:?}, mean brightness {luma:.1}, difference from before: {:?}",
+                "[{name}] during the prompt: {size:?}, mean brightness {luma:.1}, difference from before: {:?}",
                 difference(&before, &png)
             );
         }
-        Err(e) => eprintln!("capturing during the prompt: {e}"),
+        Err(e) => eprintln!("[{name}] capturing during the prompt: {e}"),
     }
 
     // Software input first: it is not expected to reach the prompt.
@@ -160,12 +157,12 @@ fn the_uac_prompt_is_seen_and_answered_only_by_the_device() {
         .output()
         .unwrap();
     eprintln!(
-        "input.exe key alt+y (SendInput): exit {}, {}",
+        "[{name}] input.exe key alt+y (SendInput): exit {}, {}",
         software.status,
         String::from_utf8_lossy(&software.stderr).trim()
     );
     let answered_by_software = wait_for(&proof, 3);
-    eprintln!("the prompt was answered by software input: {answered_by_software}");
+    eprintln!("[{name}] the prompt was answered by software input: {answered_by_software}");
 
     // The device: Alt+Y presses "Yes".
     let mut answered_by_device = false;
@@ -174,27 +171,27 @@ fn the_uac_prompt_is_seen_and_answered_only_by_the_device() {
             .key(&"alt+y".parse::<KeyCombo>().unwrap())
             .expect("the device pressing Alt+Y");
         answered_by_device = wait_for(&proof, 10);
-        eprintln!("the prompt was answered by the device (Alt+Y): {answered_by_device}");
+        eprintln!("[{name}] the prompt was answered by the device (Alt+Y): {answered_by_device}");
         if !answered_by_device {
             // Do not leave the prompt open.
             device
                 .key(&"esc".parse::<KeyCombo>().unwrap())
                 .expect("the device pressing Esc");
-            eprintln!("cancelled the prompt with Esc");
+            eprintln!("[{name}] cancelled the prompt with Esc");
         }
     }
     let _ = starter.wait();
 
     if proof.exists() {
         eprintln!(
-            "what the elevated program wrote: {}",
+            "[{name}] what the elevated program wrote: {}",
             std::fs::read_to_string(&proof).unwrap().trim()
         );
     }
     let after = capture(&capture_exe).expect("capturing the desktop after the prompt");
     std::fs::write(dir.join("3-after.png"), &after).unwrap();
     eprintln!(
-        "after the prompt, difference from before: {:?}",
+        "[{name}] after the prompt, difference from before: {:?}",
         difference(&before, &after)
     );
     let _ = std::fs::remove_file(&script);
@@ -207,4 +204,42 @@ fn the_uac_prompt_is_seen_and_answered_only_by_the_device() {
         answered_by_device,
         "the device did not answer the prompt (a password prompt, a different button, or no prompt?)"
     );
+}
+
+#[test]
+#[ignore = "shows a UAC prompt and answers it with the USB HID device (set HID_SERIAL_PORT, INPUT_EXE and CAPTURE_EXE)"]
+fn the_uac_prompt_is_seen_and_answered_only_by_the_device() {
+    answer_prompt("runas", &|script, proof| {
+        Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile','-File','{}','-Proof','{}'",
+                    script.display(),
+                    proof.display()
+                ),
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start PowerShell")
+    });
+}
+
+#[test]
+#[ignore = "shows a UAC prompt through Windows sudo (enabled, any mode) and answers it with the USB HID device (set HID_SERIAL_PORT, INPUT_EXE and CAPTURE_EXE)"]
+fn a_sudo_prompt_is_answered_by_the_device_too() {
+    answer_prompt("sudo", &|script, proof| {
+        Command::new("sudo.exe")
+            .args(["powershell.exe", "-NoProfile", "-File"])
+            .arg(script)
+            .arg("-Proof")
+            .arg(proof)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start sudo.exe (is Windows sudo enabled?)")
+    });
 }
