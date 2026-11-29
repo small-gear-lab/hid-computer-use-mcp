@@ -19,3 +19,16 @@ To check a build: `xtensa-esp-elf-objdump -d <elf>` and look at `Reset`: after `
 to `wsr.vecbase`, `__post_init` and `main`, not into `__default_naked_exception`.
 
 Remove this copy (and the `[patch]`) once the rustc fork or the crate keeps the order.
+
+## embassy-usb 0.6.0
+
+A copy of [`embassy-usb` 0.6.0](https://crates.io/crates/embassy-usb) (`MIT OR Apache-2.0`, named in
+its `Cargo.toml`), used through `[patch.crates-io]` in `../Cargo.toml`. Only `Cargo.lock` is left out.
+
+**The one change** is in `src/class/hid.rs`: the HID class descriptor has a country code, and the
+published crate always writes 0 ("not localized") in both places (the configuration descriptor and the
+answer to `GET_DESCRIPTOR(HID)`). `Config` has a new field, `country_code`, that is written there
+instead. The firmware sets 15 (Japan) on the keyboard, so that a host that looks at the country code
+takes it for a Japanese keyboard. Every place that builds a `HidConfig` has to give the new field.
+
+Remove this copy (and the `[patch]`) once the crate lets the country code be set.

@@ -31,6 +31,7 @@ use embassy_usb::driver::EndpointError;
 use embassy_usb::{Builder, Config as UsbConfig, UsbDevice};
 use esp_hal::Blocking;
 use esp_hal::clock::CpuClock;
+use esp_hal::efuse;
 use esp_hal::gpio::{Input, InputConfig, Pull};
 use esp_hal::i2c::master::{Config as I2cConfig, I2c};
 use esp_hal::timer::timg::TimerGroup;
@@ -83,6 +84,8 @@ const DEVICE: &str = "m5stick-s3";
 
 // A development VID/PID pair (pid.codes test range). Replace before distributing devices.
 const USB_VID: u16 = 0x1209;
+/// The HID country code of Japan (the keyboard says it is a Japanese one).
+const HID_COUNTRY_JAPAN: u8 = 15;
 const USB_PID: u16 = 0x0001;
 
 type UsbDriver = Driver<'static>;
@@ -399,7 +402,21 @@ async fn main(spawner: Spawner) -> ! {
     let mut config = UsbConfig::new(USB_VID, USB_PID);
     config.manufacturer = Some("Small Gear Lab");
     config.product = Some("HID computer-use device");
-    config.serial_number = Some("0001");
+    // The serial number is the chip's own MAC address (12 hex digits), so every unit is told apart and
+    // Windows keeps its per-device settings for it. Written by hand: no integer formatting here (the
+    // shipped `core` formats integers wrongly, see docs/firmware/toolchain.md).
+    static SERIAL: StaticCell<[u8; 12]> = StaticCell::new();
+    let serial = SERIAL.init([b'0'; 12]);
+    for (i, byte) in efuse::base_mac_address()
+        .as_bytes()
+        .iter()
+        .take(6)
+        .enumerate()
+    {
+        serial[2 * i] = b"0123456789ABCDEF"[(byte >> 4) as usize];
+        serial[2 * i + 1] = b"0123456789ABCDEF"[(byte & 0x0F) as usize];
+    }
+    config.serial_number = core::str::from_utf8(serial).ok();
     config.max_power = 100;
     config.self_powered = false;
 
@@ -433,6 +450,9 @@ async fn main(spawner: Spawner) -> ! {
             max_packet_size: KEYBOARD_REPORT_LEN as u16,
             hid_subclass: HidSubclass::Boot,
             hid_boot_protocol: HidBootProtocol::Keyboard,
+            // A Japanese keyboard: the layout (JIS) and the keys 半角/全角, 変換, 無変換 and
+            // ひらがな are read from this by hosts that look at the country code.
+            country_code: HID_COUNTRY_JAPAN,
         },
     );
 
@@ -449,6 +469,7 @@ async fn main(spawner: Spawner) -> ! {
             max_packet_size: POINTER_REPORT_MAX as u16,
             hid_subclass: HidSubclass::No,
             hid_boot_protocol: HidBootProtocol::None,
+            country_code: 0,
         },
     );
 
