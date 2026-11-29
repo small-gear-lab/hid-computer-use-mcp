@@ -96,6 +96,19 @@ be told to enter download mode over I2C (`CMD` = 11 in the command register).
   present); that polarity is not confirmed yet. Seen on the unit with USB present and a full
   battery: `4.19V FULL` (USB present, charger not charging).
 
+## USB findings (measured on a unit)
+
+- The main firmware enumerates on Windows as CDC + HID keyboard + HID pointer.
+- embassy-usb 0.6 allows 4 interfaces by default (`max-interface-count`); a fifth makes the
+  builder panic. A relative mouse added as a separate fifth interface also had an IN endpoint that
+  the host never polled, so it is a second top-level collection (report ID 2) of the pointer
+  interface; the absolute mouse is report ID 1.
+- A HID write blocks forever when the host does not poll. The firmware wraps every report write in a
+  200 ms timeout and stops the running program when one fails.
+- After a panic the app keeps the USB-Serial/JTAG port (303A:1001) alive, so espflash can flash
+  without the button. Resetting through RTS from the serial port puts the chip back into download
+  mode until the next power cycle without the button.
+
 ## To verify on the device before relying on it
 
 1. KEY1 and KEY2 read low when pressed and high otherwise, with USB power only.
