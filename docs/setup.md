@@ -121,6 +121,12 @@ pointer range is mapped onto (`hid_space`).
    client is told with an event (`docs/protocol.md`); while stopped the device still answers
    `ping` and refuses everything else with `stopped`.
 
+6. **Reaching more than one monitor (Windows target, optional)**: the absolute mouse covers the
+   primary monitor only, and the relative mouse crosses over but is distorted by pointer
+   acceleration (measurements in #27). The filter driver in [`drivers/mousevdesk`](../drivers/mousevdesk/README.md)
+   makes the absolute range span the whole virtual desktop; then use `hid_space = "virtual_desktop"`.
+   It needs test-signing mode and an administrator to install; the README has the steps.
+
 Where the server runs on a different machine from the target, the serial port has to be reachable
 from the server. From WSL2 that needs `usbipd` (or run the server on Windows); the device itself
 needs nothing but the cable.
