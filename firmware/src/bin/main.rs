@@ -35,8 +35,12 @@ use embassy_usb::{Builder, Config as UsbConfig, UsbDevice};
 use esp_hal::Blocking;
 use esp_hal::clock::CpuClock;
 use esp_hal::efuse;
-use esp_hal::gpio::{Input, InputConfig, Pull};
+use esp_hal::gpio::{DriveMode, Input, InputConfig, Pull};
 use esp_hal::i2c::master::{Config as I2cConfig, I2c};
+use esp_hal::ledc::channel::{self, ChannelIFace};
+use esp_hal::ledc::timer::{self, TimerIFace};
+use esp_hal::ledc::{LSGlobalClkSource, Ledc, LowSpeed};
+use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::usb::otg::Usb;
 use esp_hal::usb::otg::embassy_usb_device::{Config as OtgConfig, Driver};
@@ -48,7 +52,7 @@ use hid_device_core::report::{
     KEYBOARD_DESCRIPTOR, KEYBOARD_REPORT_LEN, MOUSE_REPORT_ID, POINTER_DESCRIPTOR,
     POINTER_REPORT_MAX, REL_MOUSE_REPORT_ID,
 };
-use hid_device_core::settings::{Rotation, Settings};
+use hid_device_core::settings::{DEFAULT_BRIGHTNESS, Rotation, Settings};
 use hid_device_core::{Device, HidReports, Line, LineReader, Reply};
 use static_cell::StaticCell;
 
@@ -137,8 +141,17 @@ static MENU: BlockingMutex<CriticalSectionRawMutex, Cell<Option<Menu>>> =
 /// the panel when this changes.
 static ROTATION: AtomicU8 = AtomicU8::new(0);
 
-fn set_rotation(rotation: Rotation) {
-    ROTATION.store(rotation as u8, Ordering::Relaxed);
+/// The backlight in percent. The screen task sets the PWM duty when this changes.
+static BRIGHTNESS: AtomicU8 = AtomicU8::new(DEFAULT_BRIGHTNESS);
+
+/// Makes `settings` the ones in force: the screen task turns and dims the panel when it sees them.
+fn apply(settings: Settings) {
+    ROTATION.store(settings.rotation as u8, Ordering::Relaxed);
+    BRIGHTNESS.store(settings.brightness, Ordering::Relaxed);
+}
+
+fn brightness() -> u8 {
+    BRIGHTNESS.load(Ordering::Relaxed)
 }
 
 fn rotation() -> Rotation {
@@ -362,12 +375,14 @@ async fn resume() {
 /// the cursor and KEY2 chooses (`hid_device_core::menu`). The menu opens with the device stopped and
 /// leaves it stopped, so nothing is sent to the target while it is used, and KEY2 resumes afterwards.
 #[embassy_executor::task]
-async fn button_task(key1: Input<'static>, key2: Input<'static>, mut store: store::Store) -> ! {
+async fn button_task(
+    key1: Input<'static>,
+    key2: Input<'static>,
+    mut store: store::Store,
+    mut settings: Settings,
+) -> ! {
     let mut buttons = StopButtons::new();
     let mut gesture = MenuGesture::new();
-    let mut settings = Settings {
-        rotation: rotation(),
-    };
     loop {
         // Pressed = low (external pull-up, switch to ground).
         let action = buttons.update(key1.is_low(), key2.is_low(), now_ms());
@@ -384,8 +399,8 @@ async fn button_task(key1: Input<'static>, key2: Input<'static>, mut store: stor
                     match menu.press(event) {
                         MenuOutcome::None => MENU.lock(|m| m.set(Some(menu))),
                         MenuOutcome::Changed => {
-                            // Turn the screen now, so the choice can be seen.
-                            set_rotation(menu.settings().rotation);
+                            // Turn or dim the screen now, so the choice can be seen.
+                            apply(menu.settings());
                             MENU.lock(|m| m.set(Some(menu)));
                         }
                         MenuOutcome::Exit { save } => {
@@ -427,7 +442,8 @@ async fn display_task(
     // the panel's memory is never seen full of noise.
     let first = Status::default();
     panel.draw(&first, frame, bytes);
-    panel.backlight(true);
+    let mut lit = brightness();
+    panel.set_brightness(lit);
     let mut shown = Some(first);
     let mut power: Option<Power> = None;
     loop {
@@ -445,6 +461,10 @@ async fn display_task(
             turned = rotation();
             panel.set_rotation(turned);
             shown = None;
+        }
+        if brightness() != lit {
+            lit = brightness();
+            panel.set_brightness(lit);
         }
         if shown != Some(status) {
             panel.draw(&status, frame, bytes);
@@ -464,13 +484,14 @@ async fn main(spawner: Spawner) -> ! {
     esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
     trace!("boot: esp_rtos::start done");
 
-    // The settings kept in flash (the screen's rotation), read before anything is drawn.
+    // The settings kept in flash (the screen's rotation and brightness), read before anything is drawn.
     let mut store = store::Store::new(peripherals.FLASH);
     let settings = store.load();
-    set_rotation(settings.rotation);
+    apply(settings);
     trace!(
-        "settings: rotation flipped = {}",
-        settings.rotation == Rotation::Flipped
+        "settings: rotation flipped = {}, brightness = {}",
+        settings.rotation == Rotation::Flipped,
+        settings.brightness
     );
 
     // The buttons have external pull-ups, so no internal pull is needed.
@@ -572,7 +593,7 @@ async fn main(spawner: Spawner) -> ! {
     let (sender, receiver) = cdc.split();
     spawner.spawn(usb_task(usb_device).unwrap());
     spawner.spawn(cdc_task(sender, receiver).unwrap());
-    spawner.spawn(button_task(key1, key2, store).unwrap());
+    spawner.spawn(button_task(key1, key2, store, settings).unwrap());
 
     // The M5PM1 switches the rail the LCD is on; do it before the panel is started.
     let mut i2c = I2c::new(peripherals.I2C0, I2cConfig::default())
@@ -583,6 +604,28 @@ async fn main(spawner: Spawner) -> ! {
     let _ = l3b_answered; // only read by `trace!` under `debug-log`
     trace!("pm1: l3b answered = {}", l3b_answered);
 
+    // The backlight is driven by PWM: 20 kHz, so that it neither flickers nor sings, 8 bits of duty. It
+    // starts off (duty 0); the screen task lights it to the set brightness once the first picture is in.
+    let mut ledc = Ledc::new(peripherals.LEDC);
+    ledc.set_global_slow_clock(LSGlobalClkSource::APBClk);
+    static BACKLIGHT_TIMER: StaticCell<timer::Timer<'static, LowSpeed>> = StaticCell::new();
+    let backlight_timer = BACKLIGHT_TIMER.init(ledc.timer::<LowSpeed>(timer::Number::Timer0));
+    backlight_timer
+        .configure(timer::config::Config {
+            duty: timer::config::Duty::Duty8Bit,
+            clock_source: timer::LSClockSource::APBClk,
+            frequency: Rate::from_khz(20),
+        })
+        .expect("a valid PWM timer for the backlight");
+    let mut backlight = ledc.channel::<LowSpeed>(channel::Number::Channel0, peripherals.GPIO38);
+    backlight
+        .configure(channel::config::Config {
+            timer: &*backlight_timer,
+            duty_pct: 0,
+            drive_mode: DriveMode::PushPull,
+        })
+        .expect("a valid PWM channel for the backlight");
+
     static FRAME: StaticCell<[u16; PIXELS]> = StaticCell::new();
     static PANEL_BYTES: StaticCell<[u8; 2 * display::CHUNK_PIXELS]> = StaticCell::new();
     let panel = display::Panel::new(display::Pins {
@@ -592,7 +635,7 @@ async fn main(spawner: Spawner) -> ! {
         cs: peripherals.GPIO41,
         dc: peripherals.GPIO45,
         reset: peripherals.GPIO21,
-        backlight: peripherals.GPIO38,
+        backlight,
     });
     spawner.spawn(
         display_task(

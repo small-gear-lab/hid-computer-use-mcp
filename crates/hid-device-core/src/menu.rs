@@ -3,7 +3,9 @@
 //! KEY1 moves the cursor to the next row (and round to the top), KEY2 chooses the row. Every screen
 //! ends with a way out: `BACK` (one screen up, on every screen but the first) and `EXIT` (leave the
 //! menu). A row that sets a value applies it at once, so the screen shows the effect; whether the
-//! settings are written to flash is up to the caller, which is told on `EXIT` if they changed.
+//! settings are written to flash is up to the caller, which is told on `EXIT` if they changed. The
+//! brightness is one row that steps to the next level each time it is chosen (a screen of its own would
+//! not fit its four levels, `BACK` and `EXIT` on the five lines the display holds).
 //!
 //! A pure state machine, tested on the host; the firmware feeds it button presses and draws it.
 
@@ -11,7 +13,7 @@ use core::fmt::Write;
 
 use heapless::{String, Vec};
 
-use crate::settings::{Rotation, Settings};
+use crate::settings::{Rotation, Settings, BRIGHTNESS_LEVELS};
 
 /// Most rows a screen has. With the title that is five lines, which is what the screen holds.
 pub const MAX_ROWS: usize = 4;
@@ -27,6 +29,8 @@ enum Screen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Row {
     Rotation,
+    /// Steps to the next brightness level each time it is chosen.
+    Brightness,
     Normal,
     Flipped,
     Back,
@@ -43,7 +47,7 @@ impl Screen {
 
     fn rows(self) -> &'static [Row] {
         match self {
-            Screen::Main => &[Row::Rotation, Row::Exit],
+            Screen::Main => &[Row::Rotation, Row::Brightness, Row::Exit],
             Screen::Rotation => &[Row::Normal, Row::Flipped, Row::Back, Row::Exit],
         }
     }
@@ -134,6 +138,17 @@ impl Menu {
                     self.go(Screen::Rotation, at);
                     Outcome::None
                 }
+                Row::Brightness => {
+                    let next = match BRIGHTNESS_LEVELS
+                        .iter()
+                        .position(|level| *level == self.settings.brightness)
+                    {
+                        Some(i) => BRIGHTNESS_LEVELS[(i + 1) % BRIGHTNESS_LEVELS.len()],
+                        None => BRIGHTNESS_LEVELS[0],
+                    };
+                    self.settings.brightness = next;
+                    Outcome::Changed
+                }
                 Row::Normal => self.set_rotation(Rotation::Normal),
                 Row::Flipped => self.set_rotation(Rotation::Flipped),
                 Row::Back => {
@@ -151,6 +166,8 @@ impl Menu {
     fn row_text(&self, row: Row) -> &'static str {
         match row {
             Row::Rotation => "ROTATION",
+            // the number follows (`rows`)
+            Row::Brightness => "BRIGHT",
             Row::Normal => "0 DEG",
             Row::Flipped => "180 DEG",
             Row::Back => "< BACK",
@@ -172,13 +189,21 @@ impl Menu {
         for (i, row) in self.screen.rows().iter().enumerate() {
             let selected = i == self.cursor;
             let mut text = String::<ROW_LEN>::new();
-            let _ = write!(
-                text,
-                "{} {}{}",
-                if selected { '>' } else { ' ' },
-                self.row_text(*row),
-                if self.is_current(*row) { " *" } else { "" }
-            );
+            let mark = if selected { '>' } else { ' ' };
+            let _ = match row {
+                Row::Brightness => write!(
+                    text,
+                    "{mark} {} {}%",
+                    self.row_text(*row),
+                    self.settings.brightness
+                ),
+                _ => write!(
+                    text,
+                    "{mark} {}{}",
+                    self.row_text(*row),
+                    if self.is_current(*row) { " *" } else { "" }
+                ),
+            };
             let _ = out.push(DrawnRow { text, selected });
         }
         out
@@ -198,19 +223,21 @@ mod tests {
     }
 
     #[test]
-    fn the_first_screen_has_the_rotation_and_a_way_out() {
+    fn the_first_screen_has_the_settings_and_a_way_out() {
         let menu = open();
         assert_eq!(menu.title(), "SETTINGS");
-        assert_eq!(texts(&menu), ["> ROTATION", "  EXIT"]);
+        assert_eq!(texts(&menu), ["> ROTATION", "  BRIGHT 100%", "  EXIT"]);
     }
 
     #[test]
     fn next_moves_the_cursor_and_wraps_round() {
         let mut menu = open();
         assert_eq!(menu.press(Event::Next), Outcome::None);
-        assert_eq!(texts(&menu), ["  ROTATION", "> EXIT"]);
+        assert_eq!(texts(&menu), ["  ROTATION", "> BRIGHT 100%", "  EXIT"]);
         menu.press(Event::Next);
-        assert_eq!(texts(&menu), ["> ROTATION", "  EXIT"]);
+        assert_eq!(texts(&menu), ["  ROTATION", "  BRIGHT 100%", "> EXIT"]);
+        menu.press(Event::Next);
+        assert_eq!(texts(&menu), ["> ROTATION", "  BRIGHT 100%", "  EXIT"]);
     }
 
     #[test]
@@ -225,6 +252,7 @@ mod tests {
 
         let mut flipped = Menu::open(Settings {
             rotation: Rotation::Flipped,
+            ..Settings::default()
         });
         flipped.press(Event::Select);
         assert_eq!(
@@ -256,7 +284,7 @@ mod tests {
         menu.press(Event::Next);
         assert_eq!(menu.press(Event::Select), Outcome::None); // BACK
         assert_eq!(menu.title(), "SETTINGS");
-        assert_eq!(texts(&menu), ["> ROTATION", "  EXIT"]);
+        assert_eq!(texts(&menu), ["> ROTATION", "  BRIGHT 100%", "  EXIT"]);
     }
 
     #[test]
@@ -264,6 +292,7 @@ mod tests {
         // from the first screen, nothing changed
         let mut menu = open();
         menu.press(Event::Next);
+        menu.press(Event::Next); // EXIT (the brightness row comes before it)
         assert_eq!(menu.press(Event::Select), Outcome::Exit { save: false });
 
         // from the rotation screen, after a change
@@ -309,6 +338,7 @@ mod tests {
     fn every_row_text_fits_a_line() {
         let all = [
             Row::Rotation,
+            Row::Brightness,
             Row::Normal,
             Row::Flipped,
             Row::Back,
@@ -319,5 +349,57 @@ mod tests {
             // cursor mark, space, the text, and the check mark
             assert!(2 + menu.row_text(row).len() + 2 <= ROW_LEN, "{row:?}");
         }
+        // the brightness row at its widest: cursor mark, space, "BRIGHT", space, "100", "%"
+        let widest = Menu::open(Settings {
+            brightness: 100,
+            ..Settings::default()
+        });
+        assert!(widest.rows().iter().all(|r| r.text.len() <= ROW_LEN));
+        assert_eq!(widest.rows()[1].text.as_str(), "  BRIGHT 100%");
+    }
+
+    #[test]
+    fn the_brightness_row_steps_through_the_levels_and_wraps() {
+        let mut menu = open(); // 100
+        menu.press(Event::Next); // the cursor on the brightness row
+        let mut seen = std::vec::Vec::new();
+        for _ in 0..5 {
+            assert_eq!(menu.press(Event::Select), Outcome::Changed);
+            seen.push(menu.settings().brightness);
+        }
+        assert_eq!(seen, [25, 50, 75, 100, 25]);
+        assert_eq!(texts(&menu)[1], "> BRIGHT 25%");
+        // the screen stays on the first screen, the cursor where it was
+        assert_eq!(menu.title(), "SETTINGS");
+    }
+
+    #[test]
+    fn a_brightness_that_is_not_a_level_goes_to_the_first_level() {
+        let mut menu = Menu::open(Settings {
+            brightness: 60,
+            ..Settings::default()
+        });
+        menu.press(Event::Next);
+        assert_eq!(menu.press(Event::Select), Outcome::Changed);
+        assert_eq!(menu.settings().brightness, BRIGHTNESS_LEVELS[0]);
+    }
+
+    #[test]
+    fn a_changed_brightness_is_saved_on_exit_and_stepping_round_to_the_start_is_not() {
+        let mut menu = open();
+        menu.press(Event::Next);
+        menu.press(Event::Select); // 25
+        menu.press(Event::Next); // EXIT
+        assert_eq!(menu.press(Event::Select), Outcome::Exit { save: true });
+
+        // all four steps bring it back to where it was: nothing to save
+        let mut menu = open();
+        menu.press(Event::Next);
+        for _ in 0..BRIGHTNESS_LEVELS.len() {
+            menu.press(Event::Select);
+        }
+        assert_eq!(menu.settings().brightness, 100);
+        menu.press(Event::Next); // EXIT
+        assert_eq!(menu.press(Event::Select), Outcome::Exit { save: false });
     }
 }

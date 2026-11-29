@@ -13,7 +13,9 @@
 use embassy_time::Timer;
 use esp_hal::Blocking;
 use esp_hal::gpio::{Level, Output, OutputConfig};
-use esp_hal::peripherals::{GPIO21, GPIO38, GPIO39, GPIO40, GPIO41, GPIO45, SPI2};
+use esp_hal::ledc::LowSpeed;
+use esp_hal::ledc::channel::{Channel, ChannelIFace};
+use esp_hal::peripherals::{GPIO21, GPIO39, GPIO40, GPIO41, GPIO45, SPI2};
 use esp_hal::spi::Mode;
 use esp_hal::spi::master::{Config, Spi};
 use esp_hal::time::Rate;
@@ -58,7 +60,8 @@ pub struct Panel {
     cs: Output<'static>,
     dc: Output<'static>,
     reset: Output<'static>,
-    backlight: Output<'static>,
+    /// The backlight, a PWM channel (set up in `main`): its duty is the brightness.
+    backlight: Channel<'static, LowSpeed>,
     /// First visible row of the window, for the rotation the panel was last set to.
     row_offset: u16,
 }
@@ -70,7 +73,7 @@ pub struct Pins {
     pub cs: GPIO41<'static>,
     pub dc: GPIO45<'static>,
     pub reset: GPIO21<'static>,
-    pub backlight: GPIO38<'static>,
+    pub backlight: Channel<'static, LowSpeed>,
 }
 
 impl Panel {
@@ -88,8 +91,8 @@ impl Panel {
             cs: Output::new(pins.cs, Level::High, out),
             dc: Output::new(pins.dc, Level::High, out),
             reset: Output::new(pins.reset, Level::High, out),
-            // Started off; `backlight` turns it on once the first picture is in the panel.
-            backlight: Output::new(pins.backlight, Level::Low, out),
+            // Started off (duty 0); `set_brightness` turns it on once the first picture is in the panel.
+            backlight: pins.backlight,
             row_offset: geometry(Rotation::default()).1,
         }
     }
@@ -132,15 +135,16 @@ impl Panel {
         Timer::after_millis(20).await;
     }
 
-    /// Switches the backlight. `on_level` is the pin level that lights it (low, if the PMOS
-    /// reading of the schematic is right), so the polarity is one constant.
-    pub fn backlight(&mut self, on: bool) {
-        let level = if on == BACKLIGHT_ON_IS_LOW {
-            Level::Low
+    /// Sets the backlight to `percent` of full brightness (0 is off): the share of each PWM period the
+    /// pin spends at the level that lights it. The polarity is one constant (`BACKLIGHT_ON_IS_LOW`).
+    pub fn set_brightness(&mut self, percent: u8) {
+        let percent = percent.min(100);
+        let duty = if BACKLIGHT_ON_IS_LOW {
+            100 - percent
         } else {
-            Level::High
+            percent
         };
-        self.backlight.set_level(level);
+        let _ = self.backlight.set_duty(duty);
     }
 
     /// Draws the whole screen for `status`. `frame` and `bytes` are work areas.

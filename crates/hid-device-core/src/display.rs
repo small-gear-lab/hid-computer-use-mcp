@@ -480,6 +480,8 @@ mod tests {
             // the settings menu
             "SETTINGS",
             "> ROTATION",
+            "  BRIGHT 100%",
+            "> BRIGHT 25%",
             "  180 DEG *",
             "  < BACK",
             "  EXIT",
@@ -496,7 +498,7 @@ mod tests {
         use crate::menu::Event;
         use crate::settings::Settings;
         let mut menu = Menu::open(Settings::default());
-        menu.press(Event::Next); // the cursor is on EXIT, the second row
+        menu.press(Event::Next); // the cursor is on the second row
         let f = frame(Status {
             menu: Some(menu),
             // a stopped device still shows the menu, not the red screen

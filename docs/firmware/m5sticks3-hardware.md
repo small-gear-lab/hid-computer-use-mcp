@@ -86,7 +86,10 @@ be told to enter download mode over I2C (`CMD` = 11 in the command register).
   GPIO2 of the M5PM1 (I2C 0x6E, SDA GPIO47, SCL GPIO48) as a push-pull output and drives it high
   before starting the panel (`firmware/src/pm1.rs`).
 - **The backlight (GPIO38) is lit when the pin is high.** The schematic shows a PMOS in the path
-  (`G38_LCD_BL`), which suggested the opposite; the unit showed it lit on high.
+  (`G38_LCD_BL`), which suggested the opposite; the unit showed it lit on high. Its brightness is PWM on
+  that pin (the LEDC peripheral: a low-speed timer at 20 kHz with 8 bits of duty, so it neither flickers
+  nor whines); the duty is the share of each period the pin is high. The settings menu sets it (25, 50, 75
+  or 100 %); it starts at 0 and the screen task raises it once the first picture is in the panel.
 - The panel is an ST7789 on SPI2 (MOSI 39, SCK 40, CS 41, DC 45, RESET 21), 240x135 in landscape
   with the usual offsets for a 135x240 module (column 40, row 52), MADCTL 0xA0 (the picture turned half a
   turn from the usual landscape, 0x60, which is the default because it is easier to read that way on the
@@ -102,10 +105,12 @@ be told to enter download mode over I2C (`CMD` = 11 in the command register).
 
 ## Settings kept in flash
 
-The settings menu stores its choices (today the screen rotation) in the first sector of the partition
-table's `nvs` data partition (0x9000 with `espflash`'s default table; `firmware/src/store.rs`). The
-record is eight bytes with a tag, a version and a checksum (`hid-device-core` `settings`); flash that was
-never written, or a record that does not check out, gives the defaults. The firmware uses NVS for nothing
+The settings menu stores its choices (the screen rotation and the brightness) in the first sector of the
+partition table's `nvs` data partition (0x9000 with `espflash`'s default table; `firmware/src/store.rs`).
+The record is eight bytes with a tag, a version, one byte per setting and a checksum (`hid-device-core`
+`settings`); flash that was never written, or a record that does not check out, gives the defaults. Version 1
+(the rotation only, written before the brightness existed) is still read, with the brightness at its default
+(100 %), so updating the firmware keeps the rotation. The firmware uses NVS for nothing
 else, and flashing a new firmware leaves the partition alone (an erase of the whole flash does not).
 Writing erases a sector, which stops the chip for some tens of milliseconds, so it happens only when the
 menu is left, with the device stopped. Checked on a unit: the rotation is still there after unplugging.

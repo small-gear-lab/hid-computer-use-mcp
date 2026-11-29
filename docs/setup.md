@@ -128,10 +128,11 @@ pointer range is mapped onto (`hid_space`).
 
    **Settings menu**: hold KEY1 and KEY2 together for two seconds and the screen turns dark blue and
    shows a menu. KEY1 moves the cursor (`>`), KEY2 chooses the row. Every screen ends with `EXIT`
-   (leave the menu), and every screen but the first also has `< BACK` (one screen up). Today the
-   menu has one setting, `ROTATION` (`0 DEG` or `180 DEG`, the one in force marked `*`); a choice
-   turns the screen at once, and `EXIT` writes it to the device's flash if it changed, so it survives
-   unplugging and a firmware update. The device is stopped while the menu is open and stays stopped
+   (leave the menu), and every screen but the first also has `< BACK` (one screen up). The menu has
+   two settings: `ROTATION` (a screen of its own: `0 DEG` or `180 DEG`, the one in force marked `*`) and
+   `BRIGHT` (a row on the first screen: each press of KEY2 steps the backlight to the next of 25, 50, 75
+   and 100 %, and back to 25). A choice takes effect at once, and `EXIT` writes the settings to the
+   device's flash if they changed, so they survive unplugging and a firmware update. The device is stopped while the menu is open and stays stopped
    when it is left (the screen is red again): press KEY2 to resume. The menu needs no host.
 
 6. **Reaching more than one monitor (Windows target, optional)**: the absolute mouse covers the
