@@ -145,7 +145,9 @@ pointer range is mapped onto (`hid_space`).
    key names are `zenkakuhankaku` (半角/全角, aliases `zenkaku`, `hankaku`), `henkan` (変換),
    `muhenkan` (無変換), `katakanahiragana` (カタカナ/ひらがな, aliases `hiragana`, `kana`) and `eisu`
    (英数, the key in the place of Caps Lock), together with `space` and `enter` to convert and
-   confirm. Set `layout = "jis"` in the profile for the symbols. To send Japanese text as such, choose
+   confirm. Set `layout = "jis"` in the profile for the symbols (checked on a unit against a Windows machine set up
+   for a Japanese keyboard: all 95 printable ASCII characters came out as typed, `\`, `_` and `|` included;
+   the ignored test `the_jis_symbols_are_typed_as_written`). To send Japanese text as such, choose
    a software backend for `type_text` with `via` (`input.exe` sends Unicode).
    The keyboard descriptor declares these keys (usages up to 0x91; a host ignores a usage the
    descriptor does not declare, which also dropped the JIS `_`, `\\` and `|` for a while) and says

@@ -25,7 +25,7 @@ use computer_use_core::{
 };
 use computer_use_mcp::foreground::CommandWindows;
 use computer_use_mcp::safety::{SafeInput, SafetyPolicy, SystemClock, WindowRule};
-use hid_serial::{HidClient, HidInput};
+use hid_serial::{HidClient, HidInput, Layout};
 
 const WINDOW_SCRIPT: &str = include_str!("../../../scripts/hid-test-window.ps1");
 
@@ -364,6 +364,48 @@ fn input_reaches_a_window_on_the_secondary_monitor() {
         HidSpace::VirtualDesktop,
     );
     exercise(&safe_input(device, input_exe), window);
+}
+
+/// Every printable ASCII character is typed on the JIS layout and read back from the window's text box.
+/// A HID usage is a key position, so what comes out depends on the target's keyboard type: this needs a
+/// target set up as a Japanese (JIS) keyboard (on Windows the keyboard type 7, 106/109 keys). The IME is
+/// switched off first, because with it on the keys make kana.
+#[test]
+#[ignore = "needs the USB HID device, a target whose keyboard is set to JIS, input.exe and PowerShell (set HID_SERIAL_PORT and INPUT_EXE)"]
+fn the_jis_symbols_are_typed_as_written() {
+    let port = std::env::var("HID_SERIAL_PORT").expect("set HID_SERIAL_PORT");
+    let input_exe = std::env::var("INPUT_EXE").expect("set INPUT_EXE");
+    let window = TestWindow::start(Point { x: 300, y: 300 });
+    let device = HidInput::new(
+        HidClient::serial(port),
+        Arc::new(MockCapture::new(sample_monitors())),
+        HidSpace::Primary,
+    )
+    .with_layout(Layout::Jis);
+    let safe = safe_input(device, input_exe);
+
+    if ime_open().is_some() {
+        assert!(set_ime(&safe, false), "the IME did not go off");
+    }
+    let typed: String = (0x20u8..0x7F).map(char::from).collect();
+    safe.type_text(&typed)
+        .expect("typing every printable character");
+
+    let summary = window.summary();
+    let counted: serde_json::Value = serde_json::from_str(summary.trim()).expect(&summary);
+    let text = counted["text"].as_str().expect(&summary);
+    eprintln!("typed {typed:?}\n   got {text:?}");
+    let got: Vec<char> = text.chars().collect();
+    let wrong: Vec<String> = typed
+        .chars()
+        .enumerate()
+        .filter(|(i, want)| got.get(*i) != Some(want))
+        .map(|(i, want)| format!("{want:?} (position {i}) came out as {:?}", got.get(i)))
+        .collect();
+    assert!(
+        wrong.is_empty() && got.len() == typed.chars().count(),
+        "the JIS layout typed the wrong characters: {wrong:#?}"
+    );
 }
 
 fn monitors(capture_exe: &str) -> Vec<Monitor> {
