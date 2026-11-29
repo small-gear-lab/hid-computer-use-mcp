@@ -12,7 +12,11 @@ backend = "none"
 
 #[test]
 fn the_example_file_parses_and_builds_every_profile() {
-    let config = Config::parse(EXAMPLE).unwrap();
+    // The example writes its log under /tmp, which a Windows machine does not have: point it at
+    // this machine's temp directory (forward slashes read the same in a TOML string).
+    let temp = std::env::temp_dir().to_string_lossy().replace('\\', "/");
+    let example = EXAMPLE.replace("/tmp/", &format!("{}/", temp.trim_end_matches('/')));
+    let config = Config::parse(&example).unwrap();
     assert_eq!(config.profiles.len(), 4);
     for (name, profile) in &config.profiles {
         profile.build().unwrap_or_else(|e| panic!("{name}: {e}"));
