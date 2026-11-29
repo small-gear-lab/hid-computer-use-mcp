@@ -81,6 +81,7 @@ fn the_descriptors_parse_cleanly_and_their_collections_balance() {
         ("keyboard", KEYBOARD_DESCRIPTOR),
         ("mouse", MOUSE_DESCRIPTOR),
         ("relative mouse", REL_MOUSE_DESCRIPTOR),
+        ("pointer", &POINTER_DESCRIPTOR),
     ] {
         let s = walk(d);
         assert_eq!(s.depth, 0, "{name}: unbalanced collections");
@@ -221,4 +222,24 @@ fn the_relative_mouse_input_report_is_exactly_four_bytes() {
 fn relative_mouse_reports_carry_signed_bytes() {
     assert_eq!(rel_mouse_report(0x07, 1, -1, 0), [7, 1, 0xFF, 0]);
     assert_eq!(rel_mouse_report(0xFF, -128, 127, -5), [7, 0x80, 0x7F, 0xFB]);
+}
+
+#[test]
+fn the_two_mice_share_one_interface_and_are_told_apart_by_report_id() {
+    // Report ID items (0x85) of the combined descriptor, in order.
+    let ids: Vec<u8> = items(&POINTER_DESCRIPTOR)
+        .iter()
+        .filter(|i| i.kind == 1 && i.tag == 8) // global item, tag 8: Report ID
+        .map(|i| i.value as u8)
+        .collect();
+    assert_eq!(ids, vec![MOUSE_REPORT_ID, REL_MOUSE_REPORT_ID]);
+    // Their input fields are both there: 56 bits for the absolute mouse, 32 for the relative.
+    let s = walk(&POINTER_DESCRIPTOR);
+    assert_eq!(
+        s.input_bits,
+        8 * MOUSE_REPORT_LEN as u32 + 8 * REL_MOUSE_REPORT_LEN as u32
+    );
+    // The longest write is the absolute mouse's report with its ID.
+    assert_eq!(POINTER_REPORT_MAX, 1 + MOUSE_REPORT_LEN);
+    assert!(POINTER_REPORT_MAX >= 1 + REL_MOUSE_REPORT_LEN);
 }

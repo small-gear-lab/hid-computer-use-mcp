@@ -8,6 +8,14 @@ use crate::MOUSE_MAX;
 
 pub const KEYBOARD_REPORT_LEN: usize = 8;
 pub const MOUSE_REPORT_LEN: usize = 7;
+/// Both mice share one HID interface (one USB endpoint: the ESP32-S3 does not have enough for a
+/// separate one), told apart by a report ID that is the first byte of what goes over the wire. The
+/// reports built here do not carry it; whoever writes them to the endpoint puts it in front.
+pub const MOUSE_REPORT_ID: u8 = 1;
+pub const REL_MOUSE_REPORT_ID: u8 = 2;
+/// The longest thing written to the pointer endpoint: the absolute mouse's report and its ID.
+pub const POINTER_REPORT_MAX: usize = 1 + MOUSE_REPORT_LEN;
+
 /// The relative mouse's report: buttons, X, Y, wheel.
 pub const REL_MOUSE_REPORT_LEN: usize = 4;
 
@@ -23,6 +31,7 @@ pub const REL_MOUSE_DESCRIPTOR: &[u8] = &[
     0x05, 0x01, // Usage Page (Generic Desktop)
     0x09, 0x02, // Usage (Mouse)
     0xA1, 0x01, // Collection (Application)
+    0x85, REL_MOUSE_REPORT_ID, //   Report ID (2)
     0x09, 0x01, //   Usage (Pointer)
     0xA1, 0x00, //   Collection (Physical)
     0x05, 0x09, //     Usage Page (Buttons)
@@ -126,6 +135,8 @@ pub const MOUSE_DESCRIPTOR: &[u8] = &[
     0x02, // Usage (Mouse)
     0xA1,
     0x01, // Collection (Application)
+    0x85,
+    MOUSE_REPORT_ID, //   Report ID (1)
     0x09,
     0x01, //   Usage (Pointer)
     0xA1,
@@ -209,6 +220,27 @@ pub fn keyboard_report(modifiers: u8, usage: u8) -> [u8; KEYBOARD_REPORT_LEN] {
 
 /// `buttons` bits 0-2 are left, right, middle. `wheel` is positive away from the user
 /// (scroll up) and `pan` positive to the right, as in HID.
+const POINTER_DESCRIPTOR_LEN: usize = MOUSE_DESCRIPTOR.len() + REL_MOUSE_DESCRIPTOR.len();
+
+const fn join_pointer_descriptors() -> [u8; POINTER_DESCRIPTOR_LEN] {
+    let mut out = [0u8; POINTER_DESCRIPTOR_LEN];
+    let mut i = 0;
+    while i < MOUSE_DESCRIPTOR.len() {
+        out[i] = MOUSE_DESCRIPTOR[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < REL_MOUSE_DESCRIPTOR.len() {
+        out[i + j] = REL_MOUSE_DESCRIPTOR[j];
+        j += 1;
+    }
+    out
+}
+
+/// The descriptor of the pointer interface: the absolute mouse (report ID 1) and the relative mouse
+/// (report ID 2) as two top-level collections of one interface.
+pub static POINTER_DESCRIPTOR: [u8; POINTER_DESCRIPTOR_LEN] = join_pointer_descriptors();
+
 /// A report of the relative mouse.
 pub fn rel_mouse_report(buttons: u8, dx: i8, dy: i8, wheel: i8) -> [u8; REL_MOUSE_REPORT_LEN] {
     [buttons & 0x07, dx as u8, dy as u8, wheel as u8]
