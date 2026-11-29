@@ -134,5 +134,17 @@ device then appears as a COM port on the Windows side.
 3. With the device connected: `espflash.exe board-info`, then **`espflash.exe read-flash` to keep
    a copy of the factory firmware**, then `espflash.exe flash <elf>`.
 
-Not tried yet: anything that needs the device, including how to enter download mode on the
-M5StickS3 and whether flashing works over the native USB port without a button press.
+Tried on a real M5StickS3, Windows host:
+
+- `espflash.exe flash <elf>` works over the native USB port with no button press while the unit shows
+  USB-Serial/JTAG (303A:1001), that is, with the factory firmware or a firmware that did not take
+  the USB pins over. The device's own USB (VID 1209) hides that port.
+- **Entering the download mode** (needed when the port is gone, or the unit does not boot): unplug the
+  cable, hold the **power button** (the small one at the lower left, see
+  [m5sticks3-hardware.md](m5sticks3-hardware.md)), plug the cable in with the button held, and let go when
+  the green LED at the top edge blinks. Then 303A:1001 is back. Holding the button while the factory
+  firmware is running did nothing in our case; start from unplugged.
+- To go back to the factory firmware: enter the download mode and run
+  `espflash.exe write-bin 0 <factory backup>` (the whole 8 MB image taken with `read-flash`).
+- After flashing from the download mode, unplug the cable and plug it in without the button
+  (see above).

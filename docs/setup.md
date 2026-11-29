@@ -1,8 +1,8 @@
 # Setup
 
 What works today: capturing and controlling a **Windows** machine, either from a process on
-that machine or from WSL2 on it. The USB HID device and Linux targets are not available yet
-(see the end).
+that machine or from WSL2 on it, and the **USB HID device** (M5StickS3) as an input backend
+(section 6). Linux (GNOME/Wayland) targets are not available yet (see the end).
 
 ## What you need
 
@@ -85,11 +85,47 @@ Things to know:
   not receive input while testing.
 - Screenshots are downscaled (long edge 1568 by default); change it with `max_long_edge`.
 
+## 6. The USB HID device (M5StickS3)
+
+The device types and moves the pointer as a real keyboard and mouse, so it also works where
+software cannot (UAC, the sign-in screen, firmware setup). It reaches only the monitor its absolute
+pointer range is mapped onto (`hid_space`).
+
+1. **Build and flash the firmware**: [firmware/toolchain.md](firmware/toolchain.md) (sections 3 and 4:
+   building, the Windows build of `espflash` that needs no USB passthrough, how to enter the
+   download mode, keeping a copy of the factory firmware).
+2. **Plug it into the machine you want to control.** It shows up as a USB composite device with
+   VID `1209`, PID `0001`: a serial port (COM*n* on Windows, `/dev/ttyACM*` on Linux), a keyboard and
+   a mouse. The serial port is where the server talks to it; the keyboard and mouse are what the
+   target sees.
+3. **Check the serial port** (nothing is typed or moved by this):
+
+   ```sh
+   # Windows (PowerShell), from the repository
+   $env:HID_SERIAL_PORT = 'COM5'; cargo test -p hid-serial -- --ignored
+   ```
+
+4. **Add a profile** (see `config.example.toml`):
+
+   ```toml
+   [profiles.hid.input]
+   backend = "hid_serial"
+   port = "COM5"
+   hid_space = "primary"   # what the target maps the device's range onto
+   layout = "us"           # or "jis": the keyboard layout set on the target
+   ```
+
+   The capture backend of that profile has to deliver screenshots of the target (the device cannot).
+5. **Emergency stop** (designed; not yet confirmed on a real unit): KEY1 (the front button) stops
+   all input from the device, KEY2 resumes. A running client is told with an event
+   (`docs/protocol.md`).
+
+Where the server runs on a different machine from the target, the serial port has to be reachable
+from the server. From WSL2 that needs `usbipd` (or run the server on Windows); the device itself
+needs nothing but the cable.
+
 ## Not available yet
 
-- **The USB HID device** (M5Stick): the host side and the protocol exist and are tested against
-  a simulated device, but the firmware is not written, so there is nothing to flash or attach
-  yet. When it exists, this guide will cover attaching its serial port to WSL2 with `usbipd`
-  and flashing it.
-- **Linux targets** (GNOME/Wayland): capture and input backends are still being researched
-  (see the open issues).
+- **Linux targets** (GNOME/Wayland): the resident-helper backends exist
+  ([helper-session.md](helper-session.md)), but the portal helpers that use them are not
+  finished; see the open issues.
