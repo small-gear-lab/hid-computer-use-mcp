@@ -39,6 +39,7 @@ anything about monitors. The host converts everything to HID values.
 | `mouse_button` | `button`, `pressed` | Presses or releases a button (for drags). `button` is `left`, `right` or `middle`. |
 | `mouse_click` | `button`, `count` (1..=3) | `count` press/release pairs in quick succession (double click = 2). |
 | `scroll` | `dx`, `dy` (i32) | Wheel notches; positive `dy` scrolls down, positive `dx` scrolls right. The device splits large values into several reports. |
+| `mouse_move_rel` | `dx`, `dy` (i32, at most 8128 each way) | Moves the pointer **by an amount** through a second, relative mouse (positive `dx` right, positive `dy` down), in reports of at most 127 counts. Unlike `mouse_move` it is not tied to the primary monitor, so the pointer can cross onto the others; where it ends up depends on where it was and on the target's pointer acceleration. Larger values: `bad_args`. Dropped during an emergency stop like any movement. |
 | `key_tap` | `modifiers` (u8), `usage` (u8) | Presses the modifiers and the key together, then releases both. `usage` 0 taps the modifiers alone. |
 | `key_taps` | `taps`: array of `[modifiers, usage]`, at most 32 | `key_tap` for each entry, in order (for typing text). |
 | `release_all` | | Releases every key and mouse button. |
@@ -51,7 +52,7 @@ anything about monitors. The host converts everything to HID values.
 
 ```json
 {"id": 1, "cmd": "hello", "protocol": 1}
-{"id": 1, "ok": true, "protocol": 1, "firmware": "0.1.0", "device": "m5stick-s3", "features": ["mouse_abs", "keyboard"]}
+{"id": 1, "ok": true, "protocol": 1, "firmware": "0.1.0", "device": "m5stick-s3", "features": ["mouse_abs", "mouse_rel", "keyboard"]}
 ```
 
 The host sends the protocol version it speaks. If the device speaks a different version it
@@ -60,7 +61,7 @@ up. Version 1 is the first version; any incompatible change increments it. New o
 fields and new commands do not need a new version: the device answers `unknown_cmd` to a
 command it lacks.
 
-`features` lists what the device can do. Version 1 defines `mouse_abs` and `keyboard`.
+`features` lists what the device can do. Version 1 defines `mouse_abs`, `mouse_rel` (the relative mouse behind `mouse_move_rel`) and `keyboard`.
 
 ### Errors
 

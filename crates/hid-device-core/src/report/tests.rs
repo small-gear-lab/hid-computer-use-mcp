@@ -80,6 +80,7 @@ fn the_descriptors_parse_cleanly_and_their_collections_balance() {
     for (name, d) in [
         ("keyboard", KEYBOARD_DESCRIPTOR),
         ("mouse", MOUSE_DESCRIPTOR),
+        ("relative mouse", REL_MOUSE_DESCRIPTOR),
     ] {
         let s = walk(d);
         assert_eq!(s.depth, 0, "{name}: unbalanced collections");
@@ -203,4 +204,21 @@ fn mouse_reports_are_little_endian_and_clamped() {
     // the wheels are signed bytes
     let r = mouse_report(0, 0, 0, -3, 5);
     assert_eq!((r[5], r[6]), (0xFD, 0x05));
+}
+
+#[test]
+fn the_relative_mouse_input_report_is_exactly_four_bytes() {
+    let s = walk(REL_MOUSE_DESCRIPTOR);
+    assert_eq!(s.input_bits, 8 * REL_MOUSE_REPORT_LEN as u32);
+    // three buttons (3 bits), five bits of padding, then X, Y and the wheel as bytes (24 bits)
+    assert_eq!(
+        s.fields.iter().map(|f| f.0).collect::<Vec<_>>(),
+        vec![3, 5, 24]
+    );
+}
+
+#[test]
+fn relative_mouse_reports_carry_signed_bytes() {
+    assert_eq!(rel_mouse_report(0x07, 1, -1, 0), [7, 1, 0xFF, 0]);
+    assert_eq!(rel_mouse_report(0xFF, -128, 127, -5), [7, 0x80, 0x7F, 0xFB]);
 }

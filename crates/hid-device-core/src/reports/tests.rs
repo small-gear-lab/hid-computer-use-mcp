@@ -1,11 +1,12 @@
 use super::*;
-use crate::report::{keyboard_report, mouse_report};
+use crate::report::{keyboard_report, mouse_report, rel_mouse_report};
 use crate::MOUSE_MAX;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Out {
     Key([u8; KEYBOARD_REPORT_LEN]),
     Mouse([u8; MOUSE_REPORT_LEN]),
+    Rel([u8; REL_MOUSE_REPORT_LEN]),
     Wait(u32),
 }
 
@@ -18,6 +19,9 @@ impl UsbOut for Log {
     }
     fn mouse(&mut self, report: [u8; MOUSE_REPORT_LEN]) {
         self.0.push(Out::Mouse(report));
+    }
+    fn rel_mouse(&mut self, report: [u8; REL_MOUSE_REPORT_LEN]) {
+        self.0.push(Out::Rel(report));
     }
     fn delay_ms(&mut self, ms: u32) {
         self.0.push(Out::Wait(ms));
@@ -445,4 +449,62 @@ fn a_move_to_the_exact_corner_is_never_an_all_zero_report() {
     out(&mut h);
     h.mouse_move(0, 0);
     assert_eq!(out(&mut h), vec![Out::Mouse(mouse_report(1, 0, 0, 0, 0))]);
+}
+
+// ---- relative mouse -------------------------------------------------------------------
+
+#[test]
+fn a_small_relative_move_is_one_report() {
+    let mut h = hid();
+    h.mouse_move_rel(10, -5);
+    assert_eq!(
+        out(&mut h),
+        vec![
+            Out::Rel(rel_mouse_report(0, 10, -5, 0)),
+            Out::Wait(REL_GAP_MS)
+        ]
+    );
+}
+
+#[test]
+fn a_large_relative_move_is_split_into_reports_a_byte_can_carry() {
+    let mut h = hid();
+    h.mouse_move_rel(300, -130);
+    let reports: Vec<_> = out(&mut h)
+        .into_iter()
+        .filter_map(|o| match o {
+            Out::Rel(r) => Some((r[1] as i8, r[2] as i8)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reports, vec![(127, -127), (127, -3), (46, 0)]);
+    assert_eq!(reports.iter().map(|r| r.0 as i32).sum::<i32>(), 300);
+    assert_eq!(reports.iter().map(|r| r.1 as i32).sum::<i32>(), -130);
+}
+
+#[test]
+fn a_relative_move_of_nothing_sends_nothing() {
+    let mut h = hid();
+    h.mouse_move_rel(0, 0);
+    assert!(out(&mut h).is_empty());
+}
+
+#[test]
+fn a_relative_move_carries_the_held_buttons_for_a_drag() {
+    let mut h = hid();
+    h.mouse_button(Button::Left, true);
+    out(&mut h);
+    h.mouse_move_rel(5, 0);
+    assert_eq!(out(&mut h)[0], Out::Rel(rel_mouse_report(1, 5, 0, 0)));
+}
+
+#[test]
+fn a_huge_relative_move_is_cut_off_instead_of_keeping_the_device_busy() {
+    let mut h = hid();
+    h.mouse_move_rel(i32::MAX, 0);
+    let reports = out(&mut h)
+        .into_iter()
+        .filter(|o| matches!(o, Out::Rel(_)))
+        .count();
+    assert_eq!(reports as u32, MAX_REL_REPORTS);
 }

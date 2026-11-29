@@ -38,6 +38,7 @@ pub enum Command {
     MouseButton { button: Button, pressed: bool },
     MouseClick { button: Button, count: u8 },
     Scroll { dx: i32, dy: i32 },
+    MouseMoveRel { dx: i32, dy: i32 },
     KeyTap { modifiers: u8, usage: u8 },
     KeyTaps(Vec<(u8, u8), MAX_TAPS>),
     ReleaseAll,
@@ -59,6 +60,7 @@ const KNOWN: &[&str] = &[
     "mouse_button",
     "mouse_click",
     "scroll",
+    "mouse_move_rel",
     "key_tap",
     "key_taps",
     "release_all",
@@ -92,6 +94,17 @@ fn wheel(v: Option<i64>, missing: &'static str) -> Result<i32, &'static str> {
     i32::try_from(v).map_err(|_| "wheel value out of range")
 }
 
+/// The largest relative move per axis: what `MAX_REL_REPORTS` reports of 127 carry.
+pub const MAX_REL: i32 = 127 * crate::reports::MAX_REL_REPORTS as i32;
+
+fn relative(v: Option<i64>, missing: &'static str) -> Result<i32, &'static str> {
+    let v = i32::try_from(v.ok_or(missing)?).map_err(|_| "relative move out of range")?;
+    if !(-MAX_REL..=MAX_REL).contains(&v) {
+        return Err("relative move out of range");
+    }
+    Ok(v)
+}
+
 fn command(cmd: &str, f: Fields<'_>) -> Result<Command, &'static str> {
     Ok(match cmd {
         "hello" => Command::Hello {
@@ -121,6 +134,10 @@ fn command(cmd: &str, f: Fields<'_>) -> Result<Command, &'static str> {
         "scroll" => Command::Scroll {
             dx: wheel(f.dx, "dx is required")?,
             dy: wheel(f.dy, "dy is required")?,
+        },
+        "mouse_move_rel" => Command::MouseMoveRel {
+            dx: relative(f.dx, "dx is required")?,
+            dy: relative(f.dy, "dy is required")?,
         },
         "key_tap" => Command::KeyTap {
             modifiers: byte(

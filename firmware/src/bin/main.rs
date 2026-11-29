@@ -41,6 +41,7 @@ use hid_device_core::display::{PIXELS, Power, Status};
 use hid_device_core::program::{Program, Recorder, Step};
 use hid_device_core::report::{
     KEYBOARD_DESCRIPTOR, KEYBOARD_REPORT_LEN, MOUSE_DESCRIPTOR, MOUSE_REPORT_LEN,
+    REL_MOUSE_DESCRIPTOR, REL_MOUSE_REPORT_LEN,
 };
 use hid_device_core::{Device, HidReports, Line, LineReader, Reply};
 use static_cell::StaticCell;
@@ -81,6 +82,7 @@ const USB_PID: u16 = 0x0001;
 type UsbDriver = Driver<'static>;
 type KeyboardWriter = HidWriter<'static, UsbDriver, KEYBOARD_REPORT_LEN>;
 type MouseWriter = HidWriter<'static, UsbDriver, MOUSE_REPORT_LEN>;
+type RelMouseWriter = HidWriter<'static, UsbDriver, REL_MOUSE_REPORT_LEN>;
 
 /// The device logic and the report recorder it drives. Locked only for the short, synchronous
 /// work of handling a line; playing a program happens outside the lock.
@@ -91,10 +93,11 @@ struct Core {
 
 static CORE: Mutex<CriticalSectionRawMutex, Option<Core>> = Mutex::new(None);
 
-/// The two HID endpoints. Whoever plays a program holds this for the duration.
+/// The HID endpoints. Whoever plays a program holds this for the duration.
 struct Writers {
     keyboard: KeyboardWriter,
     mouse: MouseWriter,
+    rel_mouse: RelMouseWriter,
 }
 
 static WRITERS: Mutex<CriticalSectionRawMutex, Option<Writers>> = Mutex::new(None);
@@ -130,6 +133,9 @@ async fn play(mut program: Program) {
             }
             Step::Mouse(report) => {
                 let _ = writers.mouse.write(&report).await;
+            }
+            Step::RelMouse(report) => {
+                let _ = writers.rel_mouse.write(&report).await;
             }
             Step::Wait(ms) => Timer::after_millis(ms as u64).await,
         }
@@ -401,13 +407,33 @@ async fn main(spawner: Spawner) -> ! {
         },
     );
 
+    // Interface 5: a plain relative mouse, which unlike the absolute one is not tied to the primary
+    // monitor (the pointer can cross onto the others). It is a boot-protocol-free mouse too.
+    static REL_MOUSE_STATE: StaticCell<HidState<'static>> = StaticCell::new();
+    let rel_mouse: RelMouseWriter = HidWriter::new(
+        &mut builder,
+        REL_MOUSE_STATE.init(HidState::new()),
+        HidConfig {
+            report_descriptor: REL_MOUSE_DESCRIPTOR,
+            request_handler: None,
+            poll_ms: 5,
+            max_packet_size: REL_MOUSE_REPORT_LEN as u16,
+            hid_subclass: HidSubclass::No,
+            hid_boot_protocol: HidBootProtocol::None,
+        },
+    );
+
     let usb_device = builder.build();
 
     *CORE.lock().await = Some(Core {
         device: Device::new(FIRMWARE, DEVICE),
         reports: HidReports::new(Recorder::new()),
     });
-    *WRITERS.lock().await = Some(Writers { keyboard, mouse });
+    *WRITERS.lock().await = Some(Writers {
+        keyboard,
+        mouse,
+        rel_mouse,
+    });
 
     let (sender, receiver) = cdc.split();
     spawner.spawn(usb_task(usb_device).unwrap());

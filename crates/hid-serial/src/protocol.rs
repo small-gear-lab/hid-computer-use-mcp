@@ -6,6 +6,8 @@ use serde_json::{Map, Value};
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const MAX_LINE_BYTES: usize = 512;
 /// Most entries in one `key_taps`.
+/// The largest relative move per axis that the device accepts (64 reports of 127 counts).
+pub const MAX_REL: i32 = 127 * 64;
 pub const MAX_TAPS: usize = 32;
 /// The device's absolute pointer range is `0..=MOUSE_MAX`.
 pub const MOUSE_MAX: u16 = 32767;
@@ -38,6 +40,11 @@ pub enum Command {
         count: u8,
     },
     Scroll {
+        dx: i32,
+        dy: i32,
+    },
+    /// Moves the pointer by an amount through the device's relative mouse (see `MAX_REL`).
+    MouseMoveRel {
         dx: i32,
         dy: i32,
     },

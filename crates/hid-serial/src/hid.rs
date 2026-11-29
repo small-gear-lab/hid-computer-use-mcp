@@ -6,7 +6,7 @@ use computer_use_core::{
 };
 
 use crate::client::HidClient;
-use crate::protocol::{Button, Command, MAX_TAPS};
+use crate::protocol::{Button, Command, MAX_REL, MAX_TAPS};
 use crate::usage::{combo_tap, text_taps, Layout};
 
 /// An [`InputBackend`] that drives the USB HID device.
@@ -39,6 +39,22 @@ impl HidInput {
     pub fn with_layout(mut self, layout: Layout) -> Self {
         self.layout = layout;
         self
+    }
+
+    /// Moves the pointer by an amount through the device's **relative** mouse (positive `dx` is
+    /// right, positive `dy` down). Unlike the absolute mouse this is not tied to the primary monitor,
+    /// so the pointer can cross onto the others, but where it ends up depends on where it was and on
+    /// the target's pointer acceleration. Not part of [`InputBackend`], which speaks positions.
+    pub fn move_relative(&self, dx: i32, dy: i32) -> Result<()> {
+        if dx.abs() > MAX_REL || dy.abs() > MAX_REL {
+            return Err(Error::InvalidArgument(format!(
+                "a relative move is at most {MAX_REL} counts per axis (got {dx}, {dy})"
+            )));
+        }
+        if dx == 0 && dy == 0 {
+            return Ok(());
+        }
+        self.send(Command::MouseMoveRel { dx, dy })
     }
 
     fn send(&self, command: Command) -> Result<()> {

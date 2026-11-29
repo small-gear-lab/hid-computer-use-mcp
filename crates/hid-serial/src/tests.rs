@@ -386,6 +386,30 @@ fn clicks_buttons_and_scrolling_pass_through() {
 }
 
 #[test]
+fn a_relative_move_reaches_the_device_and_a_slip_of_digits_does_not() {
+    let device = SimulatedDevice::new();
+    let hid = input(&device, HidSpace::Primary);
+    hid.move_relative(300, -40).unwrap();
+    hid.move_relative(0, 0).unwrap(); // nothing to do, nothing sent
+    let err = hid.move_relative(MAX_REL + 1, 0).unwrap_err();
+    assert!(matches!(err, Error::InvalidArgument(_)), "{err:?}");
+    assert_eq!(device.actions(), vec![Action::MoveRel(300, -40)]);
+}
+
+#[test]
+fn the_simulated_device_refuses_a_relative_move_out_of_range() {
+    let device = SimulatedDevice::new();
+    let client = client(&device);
+    client
+        .call(Command::MouseMoveRel {
+            dx: MAX_REL + 1,
+            dy: 0,
+        })
+        .unwrap_err();
+    assert!(device.actions().is_empty());
+}
+
+#[test]
 fn key_combinations_become_modifier_masks_and_usages() {
     let device = SimulatedDevice::new();
     let hid = input(&device, HidSpace::Primary);

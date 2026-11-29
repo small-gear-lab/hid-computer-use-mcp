@@ -54,6 +54,9 @@ impl Button {
 /// reports; tests record the calls.
 pub trait Hid {
     fn mouse_move(&mut self, x: u16, y: u16);
+    /// Moves the pointer by an amount through the relative mouse (positive `dx` right, positive
+    /// `dy` down). Windows applies its pointer acceleration to it.
+    fn mouse_move_rel(&mut self, dx: i32, dy: i32);
     fn mouse_button(&mut self, button: Button, pressed: bool);
     /// `count` press/release pairs in quick succession.
     fn mouse_click(&mut self, button: Button, count: u8);
@@ -139,7 +142,7 @@ impl Device {
                 out.clear();
                 let _ = write!(
                     out,
-                    r#"{{"id":{id},"ok":true,"protocol":{PROTOCOL_VERSION},"firmware":"{}","device":"{}","features":["mouse_abs","keyboard"]}}"#,
+                    r#"{{"id":{id},"ok":true,"protocol":{PROTOCOL_VERSION},"firmware":"{}","device":"{}","features":["mouse_abs","mouse_rel","keyboard"]}}"#,
                     self.firmware, self.device
                 );
                 return;
@@ -162,6 +165,7 @@ impl Device {
             }
             Command::MouseClick { button, count } => hid.mouse_click(button, count),
             Command::Scroll { dx, dy } => hid.scroll(dx, dy),
+            Command::MouseMoveRel { dx, dy } => hid.mouse_move_rel(dx, dy),
             Command::KeyTap { modifiers, usage } => hid.key_tap(modifiers, usage),
             Command::KeyTaps(taps) => {
                 for (modifiers, usage) in taps {

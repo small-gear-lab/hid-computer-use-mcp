@@ -11,6 +11,7 @@ enum Act {
     Button(Button, bool),
     Click(Button, u8),
     Scroll(i32, i32),
+    MoveRel(i32, i32),
     Tap(u8, u8),
     ReleaseAll,
 }
@@ -30,6 +31,9 @@ impl Hid for Rec {
     }
     fn scroll(&mut self, dx: i32, dy: i32) {
         self.0.push(Act::Scroll(dx, dy));
+    }
+    fn mouse_move_rel(&mut self, dx: i32, dy: i32) {
+        self.0.push(Act::MoveRel(dx, dy));
     }
     fn key_tap(&mut self, m: u8, u: u8) {
         self.0.push(Act::Tap(m, u));
@@ -179,7 +183,7 @@ fn hello_reports_the_device_and_starts_from_nothing_pressed() {
     assert_eq!(reply["device"], "test-device");
     assert_eq!(
         reply["features"],
-        serde_json::json!(["mouse_abs", "keyboard"])
+        serde_json::json!(["mouse_abs", "mouse_rel", "keyboard"])
     );
     assert_eq!(hid.0, vec![Act::ReleaseAll]);
     assert!(d.is_ready());

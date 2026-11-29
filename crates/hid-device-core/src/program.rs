@@ -7,7 +7,7 @@
 
 use heapless::Vec;
 
-use crate::report::{KEYBOARD_REPORT_LEN, MOUSE_REPORT_LEN};
+use crate::report::{KEYBOARD_REPORT_LEN, MOUSE_REPORT_LEN, REL_MOUSE_REPORT_LEN};
 use crate::reports::UsbOut;
 
 /// One thing to do on the USB side.
@@ -15,6 +15,8 @@ use crate::reports::UsbOut;
 pub enum Step {
     Keyboard([u8; KEYBOARD_REPORT_LEN]),
     Mouse([u8; MOUSE_REPORT_LEN]),
+    /// A report of the relative mouse (a movement: dropped, not played, during a stop).
+    RelMouse([u8; REL_MOUSE_REPORT_LEN]),
     /// Wait this many milliseconds.
     Wait(u32),
 }
@@ -89,6 +91,9 @@ fn is_release(step: &Step) -> bool {
     match step {
         Step::Keyboard(r) => r.iter().all(|b| *b == 0),
         Step::Mouse(r) => r[0] == 0 && r[5] == 0 && r[6] == 0,
+        // A movement is never a release; the buttons of the relative mouse are let go through
+        // the absolute mouse's report, which carries the same button state.
+        Step::RelMouse(_) => false,
         Step::Wait(_) => false,
     }
 }
@@ -118,6 +123,9 @@ impl UsbOut for Recorder {
     }
     fn mouse(&mut self, report: [u8; MOUSE_REPORT_LEN]) {
         self.program.push(Step::Mouse(report));
+    }
+    fn rel_mouse(&mut self, report: [u8; REL_MOUSE_REPORT_LEN]) {
+        self.program.push(Step::RelMouse(report));
     }
     fn delay_ms(&mut self, ms: u32) {
         self.program.push(Step::Wait(ms));

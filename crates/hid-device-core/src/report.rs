@@ -8,9 +8,46 @@ use crate::MOUSE_MAX;
 
 pub const KEYBOARD_REPORT_LEN: usize = 8;
 pub const MOUSE_REPORT_LEN: usize = 7;
+/// The relative mouse's report: buttons, X, Y, wheel.
+pub const REL_MOUSE_REPORT_LEN: usize = 4;
 
 /// The highest keyboard usage the descriptor declares: F24 (0x73).
 pub const KEYBOARD_MAX_USAGE: u8 = 0x73;
+
+/// A plain three-button relative mouse with a wheel: the report is buttons (3 bits and padding),
+/// then X, Y and the wheel as signed bytes. It moves the pointer by amounts, not to positions, and
+/// unlike the absolute mouse it is not tied to the primary monitor: the pointer can cross onto
+/// the others.
+#[rustfmt::skip]
+pub const REL_MOUSE_DESCRIPTOR: &[u8] = &[
+    0x05, 0x01, // Usage Page (Generic Desktop)
+    0x09, 0x02, // Usage (Mouse)
+    0xA1, 0x01, // Collection (Application)
+    0x09, 0x01, //   Usage (Pointer)
+    0xA1, 0x00, //   Collection (Physical)
+    0x05, 0x09, //     Usage Page (Buttons)
+    0x19, 0x01, //     Usage Minimum (Button 1)
+    0x29, 0x03, //     Usage Maximum (Button 3)
+    0x15, 0x00, //     Logical Minimum (0)
+    0x25, 0x01, //     Logical Maximum (1)
+    0x95, 0x03, //     Report Count (3)
+    0x75, 0x01, //     Report Size (1)
+    0x81, 0x02, //     Input (Data, Variable, Absolute): buttons
+    0x95, 0x01, //     Report Count (1)
+    0x75, 0x05, //     Report Size (5)
+    0x81, 0x01, //     Input (Constant): padding
+    0x05, 0x01, //     Usage Page (Generic Desktop)
+    0x09, 0x30, //     Usage (X)
+    0x09, 0x31, //     Usage (Y)
+    0x09, 0x38, //     Usage (Wheel)
+    0x15, 0x81, //     Logical Minimum (-127)
+    0x25, 0x7F, //     Logical Maximum (127)
+    0x75, 0x08, //     Report Size (8)
+    0x95, 0x03, //     Report Count (3)
+    0x81, 0x06, //     Input (Data, Variable, Relative): X, Y, wheel
+    0xC0,       //   End Collection
+    0xC0,       // End Collection
+];
 
 /// A standard boot-protocol keyboard: modifier byte, a reserved byte, six key slots, and
 /// the LED output report that hosts expect from a keyboard.
@@ -172,6 +209,11 @@ pub fn keyboard_report(modifiers: u8, usage: u8) -> [u8; KEYBOARD_REPORT_LEN] {
 
 /// `buttons` bits 0-2 are left, right, middle. `wheel` is positive away from the user
 /// (scroll up) and `pan` positive to the right, as in HID.
+/// A report of the relative mouse.
+pub fn rel_mouse_report(buttons: u8, dx: i8, dy: i8, wheel: i8) -> [u8; REL_MOUSE_REPORT_LEN] {
+    [buttons & 0x07, dx as u8, dy as u8, wheel as u8]
+}
+
 pub fn mouse_report(buttons: u8, x: u16, y: u16, wheel: i8, pan: i8) -> [u8; MOUSE_REPORT_LEN] {
     let (x, y) = (
         x.min(MOUSE_MAX).to_le_bytes(),

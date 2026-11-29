@@ -9,7 +9,9 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::client::Transport;
-use crate::protocol::{Button, Command, Request, Response, MAX_LINE_BYTES, MAX_TAPS, MOUSE_MAX};
+use crate::protocol::{
+    Button, Command, Request, Response, MAX_LINE_BYTES, MAX_REL, MAX_TAPS, MOUSE_MAX,
+};
 
 /// What the simulated device was asked to do on the target.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +20,7 @@ pub enum Action {
     Button(Button, bool),
     Click(Button, u8),
     Scroll(i32, i32),
+    MoveRel(i32, i32),
     KeyTap(u8, u8),
     ReleaseAll,
 }
@@ -176,6 +179,7 @@ impl State {
             "mouse_button",
             "mouse_click",
             "scroll",
+            "mouse_move_rel",
             "key_tap",
             "key_taps",
             "release_all",
@@ -204,8 +208,10 @@ impl State {
                 r.fields.insert("protocol".into(), json!(self.protocol));
                 r.fields.insert("firmware".into(), json!("sim"));
                 r.fields.insert("device".into(), json!("simulator"));
-                r.fields
-                    .insert("features".into(), json!(["mouse_abs", "keyboard"]));
+                r.fields.insert(
+                    "features".into(),
+                    json!(["mouse_abs", "mouse_rel", "keyboard"]),
+                );
                 return r;
             }
             Command::Ping => return Response::ok(id),
@@ -228,6 +234,12 @@ impl State {
                 Action::Click(button, count)
             }
             Command::Scroll { dx, dy } => Action::Scroll(dx, dy),
+            Command::MouseMoveRel { dx, dy } => {
+                if dx.abs() > MAX_REL || dy.abs() > MAX_REL {
+                    return bad_args(id, "relative move out of range");
+                }
+                Action::MoveRel(dx, dy)
+            }
             Command::KeyTap { modifiers, usage } => Action::KeyTap(modifiers, usage),
             Command::KeyTaps { taps } => {
                 if taps.len() > MAX_TAPS {

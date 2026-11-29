@@ -1,7 +1,8 @@
 //! Turns [`Hid`] operations into the sequence of USB reports (and pauses) that performs them.
 
 use crate::report::{
-    keyboard_report, mouse_report, KEYBOARD_RELEASED, KEYBOARD_REPORT_LEN, MOUSE_REPORT_LEN,
+    keyboard_report, mouse_report, rel_mouse_report, KEYBOARD_RELEASED, KEYBOARD_REPORT_LEN,
+    MOUSE_REPORT_LEN, REL_MOUSE_REPORT_LEN,
 };
 use crate::{Button, Hid};
 
@@ -16,6 +17,7 @@ pub const MODIFIER_LEAD_MS: u32 = 5;
 pub trait UsbOut {
     fn keyboard(&mut self, report: [u8; KEYBOARD_REPORT_LEN]);
     fn mouse(&mut self, report: [u8; MOUSE_REPORT_LEN]);
+    fn rel_mouse(&mut self, report: [u8; REL_MOUSE_REPORT_LEN]);
     fn delay_ms(&mut self, ms: u32);
 }
 
@@ -43,6 +45,16 @@ const WHEEL_STEP: i32 = 127;
 /// slip of a few digits) must not keep the device busy for hours, so anything beyond
 /// `MAX_WHEEL_REPORTS * 127` notches is cut off.
 pub const MAX_WHEEL_REPORTS: u32 = 10;
+
+/// The largest movement one relative report carries, per axis.
+const REL_STEP: i32 = 127;
+
+/// The most reports one `mouse_move_rel` sends, so a slip of a few digits cannot keep the device
+/// busy: beyond `MAX_REL_REPORTS * 127` counts per axis the move is cut off. The request parser
+/// refuses larger values (`MAX_REL`) before they get here.
+pub const MAX_REL_REPORTS: u32 = 64;
+/// Pause between the reports of one relative move.
+pub const REL_GAP_MS: u32 = 2;
 
 impl<U: UsbOut> HidReports<U> {
     pub fn new(usb: U) -> Self {
@@ -91,6 +103,25 @@ impl<U: UsbOut> Hid for HidReports<U> {
         self.x = x;
         self.y = y;
         self.send_mouse(0, 0);
+    }
+
+    fn mouse_move_rel(&mut self, dx: i32, dy: i32) {
+        let (mut x, mut y) = (dx, dy);
+        for _ in 0..MAX_REL_REPORTS {
+            if x == 0 && y == 0 {
+                break;
+            }
+            let (step_x, step_y) = (x.clamp(-REL_STEP, REL_STEP), y.clamp(-REL_STEP, REL_STEP));
+            self.usb.rel_mouse(rel_mouse_report(
+                self.buttons,
+                step_x as i8,
+                step_y as i8,
+                0,
+            ));
+            x -= step_x;
+            y -= step_y;
+            self.usb.delay_ms(REL_GAP_MS);
+        }
     }
 
     fn mouse_button(&mut self, button: Button, pressed: bool) {
