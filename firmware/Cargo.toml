@@ -45,6 +45,10 @@ esp-println = { version = "0.18", default-features = false, features = ["esp32s3
 # until the USB OTG driver takes the pins over. Read it with `espflash monitor`.
 debug-log = ["dep:esp-println"]
 
+# xtensa-lx-rt 0.23 with `Reset` emitted as one `global_asm!` block (see vendor/README.md).
+[patch.crates-io]
+xtensa-lx-rt = { path = "vendor/xtensa-lx-rt" }
+
 [profile.dev]
 # Debug builds of the HAL are too slow for USB timing.
 opt-level = "s"
