@@ -59,7 +59,15 @@ firmware reads.
   a reset like the button's (the chip's GPIO and power registers go back to their defaults, which
   the firmware sets again at start-up).
   Seen on a unit with a build that stopped feeding on purpose after 30 s: the device went away from
-  the USB bus and came back about 40 s after it started (30 s and the 10 s countdown).
+  the USB bus and came back about 40 s after it started (30 s and the 10 s countdown). The real
+  build then ran for five minutes without a reset, with the host having configured the USB device
+  and nobody having opened the serial port.
+  What it does not catch: the serial task counts as "has a host" as soon as the host enables the
+  CDC interface (enumeration does that, nobody has to open the port), and then goes round at least
+  once a second on its own timer, so a stall of the USB stack itself is not seen, and an idle device
+  is never reset. A host that opens the port and stops reading it makes the serial task wait on a
+  write; after 5 s that counts as stuck and the device is reset (not measured; Windows keeps
+  receiving into its own buffer, so it should be rare).
 - The power button (`PWR_BTN`, its own switch S1) is handled by the M5PM1 (single click, double
   click, long press), not by the firmware. It is **not** KEY1, so using KEY1 and KEY2 as the
   emergency stop and resume buttons does not interfere with it.
