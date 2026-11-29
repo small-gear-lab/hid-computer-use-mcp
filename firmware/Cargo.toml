@@ -1,0 +1,41 @@
+[package]
+name = "hid-device-firmware"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+description = "Firmware for the USB HID device (M5StickS3): CDC serial + HID keyboard + HID absolute mouse, speaking docs/protocol.md"
+
+# A workspace of its own: this crate builds for the Xtensa target with the esp toolchain, which
+# the rest of the repository neither needs nor can use.
+[workspace]
+
+[[bin]]
+name = "hid-device-firmware"
+path = "src/bin/main.rs"
+
+[dependencies]
+# The device logic: protocol, handshake, emergency stop, HID reports. Tested on the host.
+hid-device-core = { path = "../crates/hid-device-core" }
+
+esp-hal = { version = "~1.2.2", features = ["esp32s3", "unstable"] }
+esp-rtos = { version = "0.4.0", features = ["embassy", "esp32s3"] }
+esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32s3"] }
+embassy-executor = "0.10"
+embassy-time = "0.5"
+embassy-sync = "0.8"
+embassy-futures = "0.1"
+embassy-usb = "0.6"
+static_cell = "2"
+heapless = "0.9"
+
+[profile.dev]
+# Debug builds of the HAL are too slow for USB timing.
+opt-level = "s"
+
+[profile.release]
+codegen-units = 1
+debug = 2
+lto = "fat"
+opt-level = "s"
+overflow-checks = false

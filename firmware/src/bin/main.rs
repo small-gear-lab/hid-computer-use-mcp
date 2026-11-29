@@ -1,0 +1,353 @@
+//! Firmware for the USB HID device (M5StickS3).
+//!
+//! It shows up to the target machine as a USB composite device (CDC serial, HID keyboard, HID
+//! absolute mouse). The host sends commands over the CDC port (docs/protocol.md) and the device
+//! replays them as HID. All the logic lives in `hid-device-core`, which is tested on the host;
+//! this file only connects it to the hardware.
+//!
+//! Pins (docs/firmware/m5sticks3-hardware.md): USB D- = GPIO19, D+ = GPIO20 (native USB),
+//! KEY1 = GPIO11 (emergency stop), KEY2 = GPIO12 (resume). The buttons have external pull-ups
+//! and read low when pressed.
+//!
+//! This has not been run on a device yet.
+
+#![no_std]
+#![no_main]
+
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use embassy_executor::Spawner;
+use embassy_futures::select::{Either3, select3};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::Channel;
+use embassy_sync::mutex::Mutex;
+use embassy_time::{Duration, Instant, Timer};
+use embassy_usb::class::cdc_acm::{CdcAcmClass, Receiver, Sender, State as CdcState};
+use embassy_usb::class::hid::{
+    Config as HidConfig, HidBootProtocol, HidSubclass, HidWriter, State as HidState,
+};
+use embassy_usb::driver::EndpointError;
+use embassy_usb::{Builder, Config as UsbConfig, UsbDevice};
+use esp_hal::clock::CpuClock;
+use esp_hal::gpio::{Input, InputConfig, Pull};
+use esp_hal::timer::timg::TimerGroup;
+use esp_hal::usb::otg::Usb;
+use esp_hal::usb::otg::embassy_usb_device::{Config as OtgConfig, Driver};
+use hid_device_core::buttons::{ButtonAction, StopButtons};
+use hid_device_core::program::{Program, Recorder, Step};
+use hid_device_core::report::{
+    KEYBOARD_DESCRIPTOR, KEYBOARD_REPORT_LEN, MOUSE_DESCRIPTOR, MOUSE_REPORT_LEN,
+};
+use hid_device_core::{Device, HidReports, Line, LineReader, Reply};
+use static_cell::StaticCell;
+
+esp_bootloader_esp_idf::esp_app_desc!();
+
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! {
+    // Nothing useful can be done with the USB stack in an unknown state. The host's next
+    // command times out, and the device is released by being unplugged or reset.
+    loop {}
+}
+
+const FIRMWARE: &str = env!("CARGO_PKG_VERSION");
+const DEVICE: &str = "m5stick-s3";
+
+// A development VID/PID pair (pid.codes test range). Replace before distributing devices.
+const USB_VID: u16 = 0x1209;
+const USB_PID: u16 = 0x0001;
+
+type UsbDriver = Driver<'static>;
+type KeyboardWriter = HidWriter<'static, UsbDriver, KEYBOARD_REPORT_LEN>;
+type MouseWriter = HidWriter<'static, UsbDriver, MOUSE_REPORT_LEN>;
+
+/// The device logic and the report recorder it drives. Locked only for the short, synchronous
+/// work of handling a line; playing a program happens outside the lock.
+struct Core {
+    device: Device,
+    reports: HidReports<Recorder>,
+}
+
+static CORE: Mutex<CriticalSectionRawMutex, Option<Core>> = Mutex::new(None);
+
+/// The two HID endpoints. Whoever plays a program holds this for the duration.
+struct Writers {
+    keyboard: KeyboardWriter,
+    mouse: MouseWriter,
+}
+
+static WRITERS: Mutex<CriticalSectionRawMutex, Option<Writers>> = Mutex::new(None);
+
+/// Set the instant a stop is engaged, before anything else, so a program that is being played
+/// drops the rest of its presses at the next step.
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
+/// Lines the device volunteers (stop and resume events), written out by the CDC task.
+static EVENTS: Channel<CriticalSectionRawMutex, Reply, 4> = Channel::new();
+
+fn now_ms() -> u64 {
+    Instant::now().as_millis()
+}
+
+/// Plays a recorded program on the HID endpoints. While stopped, only the steps that release
+/// things are played (see `Program::next_step`).
+async fn play(mut program: Program) {
+    let mut guard = WRITERS.lock().await;
+    let Some(writers) = guard.as_mut() else {
+        return;
+    };
+    while let Some(step) = program.next_step(STOPPED.load(Ordering::SeqCst)) {
+        match step {
+            Step::Keyboard(report) => {
+                let _ = writers.keyboard.write(&report).await;
+            }
+            Step::Mouse(report) => {
+                let _ = writers.mouse.write(&report).await;
+            }
+            Step::Wait(ms) => Timer::after_millis(ms as u64).await,
+        }
+    }
+}
+
+/// Handles one request line: works the command out, plays it, and returns the response.
+async fn handle(line: &[u8]) -> Reply {
+    let mut reply = Reply::new();
+    let program = {
+        let mut guard = CORE.lock().await;
+        let core = guard.as_mut().expect("initialised in main");
+        core.device
+            .handle_line(line, now_ms(), &mut core.reports, &mut reply);
+        core.reports.usb().take()
+    };
+    // The answer goes out after the action has been handed to the USB stack.
+    play(program).await;
+    reply
+}
+
+/// Releases everything, for a lost host or a stop.
+async fn release_everything(disconnect: bool) {
+    let program = {
+        let mut guard = CORE.lock().await;
+        let core = guard.as_mut().expect("initialised in main");
+        if disconnect {
+            core.device.on_disconnect(&mut core.reports);
+        } else {
+            hid_device_core::Hid::release_all(&mut core.reports);
+        }
+        core.reports.usb().take()
+    };
+    play(program).await;
+}
+
+/// Writes one line to the CDC port, split into packets, ending with a zero-length packet when
+/// the last one was full (so the host sees the end of the transfer).
+async fn write_line(
+    sender: &mut Sender<'static, UsbDriver>,
+    line: &str,
+) -> Result<(), EndpointError> {
+    let max = sender.max_packet_size() as usize;
+    let bytes = line.as_bytes();
+    for chunk in bytes.chunks(max) {
+        sender.write_packet(chunk).await?;
+    }
+    sender.write_packet(b"\n").await?;
+    Ok(())
+}
+
+#[embassy_executor::task]
+async fn usb_task(mut usb: UsbDevice<'static, UsbDriver>) -> ! {
+    usb.run().await
+}
+
+#[embassy_executor::task]
+async fn cdc_task(
+    mut sender: Sender<'static, UsbDriver>,
+    mut receiver: Receiver<'static, UsbDriver>,
+) -> ! {
+    let mut packet = [0u8; 64];
+    loop {
+        receiver.wait_connection().await;
+        sender.wait_connection().await;
+        let mut lines = LineReader::new();
+
+        'connected: loop {
+            let event = EVENTS.receive();
+            let incoming = receiver.read_packet(&mut packet);
+            let idle = Timer::after(Duration::from_secs(1));
+            match select3(incoming, event, idle).await {
+                Either3::First(Ok(n)) => {
+                    for byte in &packet[..n] {
+                        let reply = match lines.push(*byte) {
+                            Some(Line::Complete(line)) => handle(line).await,
+                            Some(Line::TooLong) => {
+                                let mut guard = CORE.lock().await;
+                                let core = guard.as_mut().expect("initialised in main");
+                                let mut reply = Reply::new();
+                                core.device.line_too_long(&mut reply);
+                                reply
+                            }
+                            None => continue,
+                        };
+                        if write_line(&mut sender, &reply).await.is_err() {
+                            break 'connected;
+                        }
+                    }
+                }
+                // The port was closed or unplugged: let go of everything.
+                Either3::First(Err(EndpointError::Disabled)) => break 'connected,
+                // A packet larger than the buffer cannot happen (the endpoint's maximum is 64
+                // bytes); if it ever does, there is nothing to act on.
+                Either3::First(Err(EndpointError::BufferOverflow)) => {}
+                Either3::Second(event) => {
+                    if write_line(&mut sender, &event).await.is_err() {
+                        break 'connected;
+                    }
+                }
+                Either3::Third(()) => {
+                    // A held button that nobody releases is let go after ten quiet seconds.
+                    let program = {
+                        let mut guard = CORE.lock().await;
+                        let core = guard.as_mut().expect("initialised in main");
+                        if core.device.tick(now_ms(), &mut core.reports) {
+                            core.reports.usb().take()
+                        } else {
+                            Program::new()
+                        }
+                    };
+                    play(program).await;
+                }
+            }
+        }
+        release_everything(true).await;
+    }
+}
+
+#[embassy_executor::task]
+async fn button_task(key1: Input<'static>, key2: Input<'static>) -> ! {
+    let mut buttons = StopButtons::new();
+    loop {
+        // Pressed = low (external pull-up, switch to ground).
+        match buttons.update(key1.is_low(), key2.is_low(), now_ms()) {
+            Some(ButtonAction::Stop) => {
+                // First the flag, so a program being played stops at once; then the device
+                // state; then the releases, which are allowed to play while stopped.
+                STOPPED.store(true, Ordering::SeqCst);
+                let (event, program) = {
+                    let mut guard = CORE.lock().await;
+                    let core = guard.as_mut().expect("initialised in main");
+                    let mut event = Reply::new();
+                    core.device.press_stop(&mut core.reports, &mut event);
+                    (event, core.reports.usb().take())
+                };
+                play(program).await;
+                let _ = EVENTS.try_send(event);
+            }
+            Some(ButtonAction::Resume) => {
+                let event = {
+                    let mut guard = CORE.lock().await;
+                    let core = guard.as_mut().expect("initialised in main");
+                    let mut event = Reply::new();
+                    core.device.release_stop(&mut event);
+                    event
+                };
+                STOPPED.store(false, Ordering::SeqCst);
+                let _ = EVENTS.try_send(event);
+            }
+            None => {}
+        }
+        Timer::after_millis(10).await;
+    }
+}
+
+#[esp_rtos::main]
+async fn main(spawner: Spawner) -> ! {
+    let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+
+    let timg0 = TimerGroup::new(peripherals.TIMG0);
+    esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
+
+    // The buttons have external pull-ups, so no internal pull is needed.
+    let input = InputConfig::default().with_pull(Pull::None);
+    let key1 = Input::new(peripherals.GPIO11, input);
+    let key2 = Input::new(peripherals.GPIO12, input);
+
+    // Native USB on GPIO20 (D+) and GPIO19 (D-). The board is bus powered, so no VBUS sensing.
+    static EP_OUT_BUFFER: StaticCell<[u8; 256]> = StaticCell::new();
+    let ep_out_buffer = EP_OUT_BUFFER.init([0; 256]);
+    let usb = Usb::new_fs(peripherals.USB_FS, peripherals.GPIO20, peripherals.GPIO19);
+    let mut otg = OtgConfig::default();
+    otg.vbus_detection = false;
+    let driver = Driver::new(usb, ep_out_buffer, otg);
+
+    let mut config = UsbConfig::new(USB_VID, USB_PID);
+    config.manufacturer = Some("Small Gear Lab");
+    config.product = Some("HID computer-use device");
+    config.serial_number = Some("0001");
+    config.max_power = 100;
+    config.self_powered = false;
+
+    static CONFIG_DESCRIPTOR: StaticCell<[u8; 256]> = StaticCell::new();
+    static BOS_DESCRIPTOR: StaticCell<[u8; 64]> = StaticCell::new();
+    static MSOS_DESCRIPTOR: StaticCell<[u8; 64]> = StaticCell::new();
+    static CONTROL_BUF: StaticCell<[u8; 64]> = StaticCell::new();
+    let mut builder = Builder::new(
+        driver,
+        config,
+        CONFIG_DESCRIPTOR.init([0; 256]),
+        BOS_DESCRIPTOR.init([0; 64]),
+        MSOS_DESCRIPTOR.init([0; 64]),
+        CONTROL_BUF.init([0; 64]),
+    );
+
+    // Interface 1-2: CDC ACM, the control channel to the host.
+    static CDC_STATE: StaticCell<CdcState<'static>> = StaticCell::new();
+    let cdc = CdcAcmClass::new(&mut builder, CDC_STATE.init(CdcState::new()), 64);
+
+    // Interface 3: boot keyboard (input only; the LED output report is accepted over the
+    // control endpoint).
+    static KEYBOARD_STATE: StaticCell<HidState<'static>> = StaticCell::new();
+    let keyboard: KeyboardWriter = HidWriter::new(
+        &mut builder,
+        KEYBOARD_STATE.init(HidState::new()),
+        HidConfig {
+            report_descriptor: KEYBOARD_DESCRIPTOR,
+            request_handler: None,
+            poll_ms: 5,
+            max_packet_size: KEYBOARD_REPORT_LEN as u16,
+            hid_subclass: HidSubclass::Boot,
+            hid_boot_protocol: HidBootProtocol::Keyboard,
+        },
+    );
+
+    // Interface 4: absolute mouse. Not a boot device: the boot protocol is relative only.
+    static MOUSE_STATE: StaticCell<HidState<'static>> = StaticCell::new();
+    let mouse: MouseWriter = HidWriter::new(
+        &mut builder,
+        MOUSE_STATE.init(HidState::new()),
+        HidConfig {
+            report_descriptor: MOUSE_DESCRIPTOR,
+            request_handler: None,
+            poll_ms: 5,
+            max_packet_size: MOUSE_REPORT_LEN as u16,
+            hid_subclass: HidSubclass::No,
+            hid_boot_protocol: HidBootProtocol::None,
+        },
+    );
+
+    let usb_device = builder.build();
+
+    *CORE.lock().await = Some(Core {
+        device: Device::new(FIRMWARE, DEVICE),
+        reports: HidReports::new(Recorder::new()),
+    });
+    *WRITERS.lock().await = Some(Writers { keyboard, mouse });
+
+    let (sender, receiver) = cdc.split();
+    spawner.spawn(usb_task(usb_device).unwrap());
+    spawner.spawn(cdc_task(sender, receiver).unwrap());
+    spawner.spawn(button_task(key1, key2).unwrap());
+
+    loop {
+        Timer::after(Duration::from_secs(3600)).await;
+    }
+}

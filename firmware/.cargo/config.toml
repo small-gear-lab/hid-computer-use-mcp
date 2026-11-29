@@ -1,0 +1,11 @@
+[target.xtensa-esp32s3-none-elf]
+runner = "espflash flash --monitor --chip esp32s3"
+
+[build]
+rustflags = [
+  "-C", "link-arg=-nostartfiles",
+]
+target = "xtensa-esp32s3-none-elf"
+
+# No build-std: the esp toolchain (built from esp-rs/rust, see docs/firmware/toolchain.md) ships
+# the standard library for the target.
