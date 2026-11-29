@@ -99,6 +99,7 @@ section; see `config.example.toml` and [docs/architecture.md](docs/architecture.
 | `command-runner` | Runs an external command with a timeout |
 | `capture-command`, `input-command` | Backends that drive helper programs |
 | `helper-session` | Backends and server loop for a resident helper (GNOME portals), see [docs/helper-session.md](docs/helper-session.md) |
+| `helper-portal` | `capture-portal` and `input-portal`: the GNOME/Wayland helpers (Screenshot and RemoteDesktop portals), not yet run on a real session |
 | `hid-serial` | The USB HID device: protocol, client, simulated device, `HidInput` backend |
 | `capture-windows`, `input-windows` | The Windows helpers `capture.exe` and `input.exe` |
 | `mcp-server` | The MCP server and its configuration |

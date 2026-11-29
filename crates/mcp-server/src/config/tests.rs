@@ -13,7 +13,7 @@ backend = "none"
 #[test]
 fn the_example_file_parses_and_builds_every_profile() {
     let config = Config::parse(EXAMPLE).unwrap();
-    assert_eq!(config.profiles.len(), 3);
+    assert_eq!(config.profiles.len(), 4);
     for (name, profile) in &config.profiles {
         profile.build().unwrap_or_else(|e| panic!("{name}: {e}"));
     }

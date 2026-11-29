@@ -1,0 +1,27 @@
+[package]
+name = "helper-portal"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Resident helpers for GNOME/Wayland: capture-portal (Screenshot portal) and input-portal (RemoteDesktop portal), speaking the helper-session protocol"
+
+[lib]
+name = "helper_portal"
+path = "src/lib.rs"
+
+[[bin]]
+name = "capture-portal"
+path = "src/bin/capture-portal.rs"
+
+[[bin]]
+name = "input-portal"
+path = "src/bin/input-portal.rs"
+
+[dependencies]
+computer-use-core = { path = "../core" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+helper-session = { path = "../helper-session" }
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "screenshot", "remote_desktop", "screencast"] }
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+image = { version = "0.25.10", default-features = false, features = ["png"] }

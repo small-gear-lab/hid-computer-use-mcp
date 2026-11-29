@@ -2,7 +2,7 @@
 
 What works today: capturing and controlling a **Windows** machine, either from a process on
 that machine or from WSL2 on it, and the **USB HID device** (M5StickS3) as an input backend
-(section 6). Linux (GNOME/Wayland) targets are not available yet (see the end).
+(section 6). Ubuntu (GNOME/Wayland) has helpers that are written but not yet run on a real session (section 7).
 
 ## What you need
 
@@ -125,8 +125,35 @@ Where the server runs on a different machine from the target, the serial port ha
 from the server. From WSL2 that needs `usbipd` (or run the server on Windows); the device itself
 needs nothing but the cable.
 
-## Not available yet
+## 7. Ubuntu (GNOME on Wayland)
 
-- **Linux targets** (GNOME/Wayland): the resident-helper backends exist
-  ([helper-session.md](helper-session.md)), but the portal helpers that use them are not
-  finished; see the open issues.
+**Status: written and compiled, not yet run on a real GNOME session.** Expect to report what the
+first run shows (issues #16 and #29 list the open points).
+
+1. Build the helpers on the machine (a normal Rust toolchain; the D-Bus code needs no system
+   libraries): `cargo build --release -p helper-portal`. Put `capture-portal` and `input-portal`
+   (in `target/release/`) on the `PATH`, or give their full paths in the profile.
+2. Use the `gnome` profile of `config.example.toml`.
+3. The first `input-portal` start shows the RemoteDesktop permission dialog (it also asks which
+   screens to share: choose all of them). Approve once. The helper keeps the token the portal
+   returns in `$XDG_STATE_HOME/hid-computer-use-mcp/portal-restore-token` (mode 0600) and uses it
+   next time, which should skip the dialog. It can come back (monitors changed, permission
+   withdrawn, some GNOME versions); that is reported on the helper's stderr, never bypassed.
+4. `capture-portal` uses the Screenshot portal without a dialog once permitted. If the very first
+   screenshot shows a dialog or is refused, allow it once (a wrong click can block the app until
+   the stored permission is reset; Flameshot's Wayland notes describe the reset).
+5. Things to check first and report: `echo $XDG_SESSION_TYPE` is `wayland`; which size the
+   Screenshot portal returns on several monitors (the helper refuses a picture that is not the
+   whole desktop in physical pixels, and says what it got); that a click lands on the monitor you
+   aimed at; that discrete scrolling goes the right way.
+
+Read-only probe to see what a machine offers (paste the output into the issue):
+
+```sh
+echo $XDG_SESSION_TYPE $XDG_CURRENT_DESKTOP; gnome-shell --version
+busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.RemoteDesktop | grep -E 'version|AvailableDeviceTypes|ConnectToEIS|NotifyPointerMotionAbsolute|NotifyKeyboard'
+busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.Screenshot | grep -i version
+gdbus call --session --dest org.gnome.Mutter.DisplayConfig --object-path /org/gnome/Mutter/DisplayConfig --method org.gnome.Mutter.DisplayConfig.GetCurrentState
+```
+
+Other Linux desktops are not covered (the helpers use GNOME's Mutter for the monitor layout).
