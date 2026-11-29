@@ -1241,3 +1241,96 @@ async fn an_empty_confirm_list_asks_about_nothing() {
     assert!(!is_error(&rig.key("alt+f4").await));
     assert_eq!(rig.asked.load(Ordering::SeqCst), 0);
 }
+
+// ---- choosing an input backend (`via`) -----------------------------------------------
+
+async fn two_backends() -> (Rig, Arc<MockInput>) {
+    let other = Arc::new(MockInput::reaching_all());
+    let alt = other.clone();
+    let rig = rig_with(MockInput::reaching_all(), move |s| {
+        s.with_alternative("hid", alt)
+    })
+    .await;
+    (rig, other)
+}
+
+#[tokio::test]
+async fn input_goes_to_the_default_unless_via_names_another() {
+    let (rig, other) = two_backends().await;
+    rig.call("type_text", json!({"text": "a"})).await;
+    rig.call("type_text", json!({"text": "b", "via": "hid"}))
+        .await;
+    rig.call("type_text", json!({"text": "c", "via": "default"}))
+        .await;
+    let texts = |events: Vec<InputEvent>| -> Vec<String> {
+        events
+            .into_iter()
+            .filter_map(|e| match e {
+                InputEvent::Text(t) => Some(t),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(texts(rig.input.events()), ["a", "c"]);
+    assert_eq!(texts(other.events()), ["b"]);
+}
+
+#[tokio::test]
+async fn an_unknown_backend_is_an_error_that_lists_the_choices_and_sends_nothing() {
+    let (rig, other) = two_backends().await;
+    for tool in ["type_text", "key", "scroll", "click"] {
+        let args = match tool {
+            "type_text" => json!({"text": "x", "via": "nope"}),
+            "key" => json!({"combo": "enter", "via": "nope"}),
+            "scroll" => json!({"dy": 1, "via": "nope"}),
+            _ => json!({"via": "nope"}),
+        };
+        let result = rig.call(tool, args).await;
+        assert!(is_error(&result), "{tool}");
+        let text = message(&result);
+        assert!(
+            text.contains("default") && text.contains("hid"),
+            "{tool}: {text}"
+        );
+    }
+    assert!(rig.input.events().is_empty() && other.events().is_empty());
+}
+
+#[tokio::test]
+async fn the_alternative_is_asked_whether_it_reaches_the_monitor() {
+    // The default reaches everything, the alternative only the primary monitor (index 1 in the
+    // sample): a click on monitor 0 through it is refused, not sent somewhere else.
+    let other = Arc::new(MockInput::new(Capabilities {
+        monitors: MonitorReach::PrimaryOnly,
+        pointer: PointerKind::Absolute,
+        hid_space: None,
+        secure_desktop: true,
+        pre_boot: true,
+        needs_target_software: false,
+    }));
+    let alt = other.clone();
+    let rig = rig_with(MockInput::reaching_all(), move |s| {
+        s.with_alternative("hid", alt)
+    })
+    .await;
+    rig.call("screenshot", json!({"monitor": 0})).await;
+    let result = rig
+        .call("click", json!({"x": 5, "y": 5, "via": "hid"}))
+        .await;
+    assert!(is_error(&result), "{}", message(&result));
+    assert!(other.events().is_empty());
+    let ok = rig.call("click", json!({"x": 5, "y": 5})).await;
+    assert!(!is_error(&ok));
+}
+
+#[tokio::test]
+async fn the_instructions_name_the_alternatives_only_when_there_are_some() {
+    let (rig, _) = two_backends().await;
+    let with = rig.server.instructions();
+    assert!(with.contains("`via`") && with.contains("hid"), "{with}");
+    let plain = ComputerUse::new(
+        Arc::new(MockCapture::new(sample_monitors())),
+        Arc::new(MockInput::reaching_all()),
+    );
+    assert!(!plain.instructions().contains("via"));
+}

@@ -74,8 +74,12 @@ image pixels --image_to_desktop--> desktop pixels --desktop_to_hid / normalize_a
 
 Both are needed: injection reaches everything on a normal desktop, while a physical keyboard and
 mouse are the only thing that works at the sign-in screen, in firmware setup, or on a machine
-where nothing can be installed. Which one a profile uses is a configuration choice, never an
-automatic fallback, because silently switching would change what a click does.
+where nothing can be installed. Which one is used is a choice, never an automatic fallback,
+because silently switching would change what a click does. A profile has one **default** `input`
+and may list `input_alternatives` (named); the input tools take an optional `via` argument that
+picks one for that call. An unknown name is an error that lists the choices. The chosen backend
+is asked whether it reaches the target monitor like any other, and every backend has its own
+`SafeInput` with the same policy (the rate limits count per backend).
 
 Backends that run a helper program do so **once per operation** (`command-runner` adds timeouts
 and kills hung processes). Measured through WSL2 interop this costs about 0.1 s per call, which

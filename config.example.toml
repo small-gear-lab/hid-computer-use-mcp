@@ -27,6 +27,14 @@ timeout_secs = 10
 
 # Safeguards around the input backend. They are ON by default for every profile; this
 # section only changes them, and anything left out keeps its default.
+# Other input backends, picked per call with the `via` argument of the input tools. The default
+# above stays the default; nothing switches by itself. Each one gets the same safeguards (the
+# rate limits count per backend). Example: the USB device next to SendInput, for the UAC prompt or
+# the sign-in screen, which injected input cannot reach.
+# [profiles.windows-from-wsl.input_alternatives.hid]
+# backend = "hid_serial"
+# port = "COM5"
+
 [profiles.windows-from-wsl.safety]
 # One JSON line per operation, refused ones included. Off unless set.
 log = "/tmp/hid-computer-use-mcp-ops.jsonl"

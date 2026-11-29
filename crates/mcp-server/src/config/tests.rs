@@ -477,3 +477,44 @@ fn session_backends_are_configured_and_do_not_start_the_helper_when_built() {
         .build()
         .is_err());
 }
+
+#[test]
+fn input_alternatives_build_next_to_the_default() {
+    let text = format!(
+        "{ONE}\n[profiles.only.input_alternatives.hid]\nbackend = \"hid_serial\"\nport = \"COM5\"\nlayout = \"jis\"\n"
+    );
+    let server = Config::parse(&text)
+        .unwrap()
+        .profile(None)
+        .unwrap()
+        .1
+        .build()
+        .unwrap();
+    assert!(server.instructions_for_tests().contains("hid"));
+}
+
+#[test]
+fn an_alternative_cannot_be_called_default_and_a_bad_one_names_itself() {
+    let text = format!("{ONE}\n[profiles.only.input_alternatives.default]\nbackend = \"none\"\n");
+    let err = Config::parse(&text)
+        .unwrap()
+        .profile(None)
+        .unwrap()
+        .1
+        .build()
+        .err()
+        .unwrap();
+    assert!(err.contains("default"), "{err}");
+    let text = format!(
+        "{ONE}\n[profiles.only.input_alternatives.hid]\nbackend = \"hid_serial\"\nport = \"\"\n"
+    );
+    let err = Config::parse(&text)
+        .unwrap()
+        .profile(None)
+        .unwrap()
+        .1
+        .build()
+        .err()
+        .unwrap();
+    assert!(err.contains("input_alternatives.hid"), "{err}");
+}

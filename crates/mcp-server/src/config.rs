@@ -36,6 +36,11 @@ pub struct Profile {
     pub max_long_edge: Option<u32>,
     pub capture: CaptureConfig,
     pub input: InputConfig,
+    /// Other input backends, chosen per call with the `via` argument of the input tools (for
+    /// example `hid` next to a software default, for the UAC prompt or the sign-in screen).
+    /// The default stays `input`; nothing switches by itself. Each gets the same safeguards.
+    #[serde(default)]
+    pub input_alternatives: BTreeMap<String, InputConfig>,
     /// Safeguards around the input backend. They are on by default; this section only
     /// changes them.
     #[serde(default)]
@@ -307,73 +312,51 @@ impl Profile {
                 Arc::new(capture) as Arc<dyn CaptureBackend>
             }
         };
-        let input: Arc<dyn InputBackend> = match &self.input {
-            InputConfig::None => Arc::new(NoInput),
-            InputConfig::Sendinput {
-                command,
-                timeout_secs: t,
-            } => {
-                non_empty(command, "input")?;
-                let mut input = CommandInput::sendinput(command.clone());
-                if let Some(t) = timeout(*t, "input")? {
-                    input = input.timeout(t);
-                }
-                Arc::new(input)
-            }
-            InputConfig::Session {
-                command,
-                timeout_secs: t,
-                start_timeout_secs: st,
-            } => {
-                non_empty(command, "input")?;
-                let mut input = SessionInput::new(command.clone());
-                if let Some(t) = timeout(*t, "input")? {
-                    input = input.timeout(t);
-                }
-                if let Some(t) = start_timeout(*st, "input")? {
-                    input = input.start_timeout(t);
-                }
-                Arc::new(input)
-            }
-            InputConfig::HidSerial {
-                port,
-                hid_space,
-                layout,
-                timeout_secs: t,
-            } => {
-                if port.is_empty() {
-                    return Err("input: port must name a serial port".into());
-                }
-                let mut client = HidClient::serial(port.clone());
-                if let Some(t) = timeout(*t, "input")? {
-                    client = client.timeout(t);
-                }
-                let space = hid_space.map_or(computer_use_core::HidSpace::Primary, Into::into);
-                Arc::new(
-                    HidInput::new(client, capture.clone(), space)
-                        .with_layout(layout.map_or(Layout::Us, Into::into)),
-                )
-            }
-        };
+        let input = build_input(&self.input, &capture)?;
         let policy = self.safety.policy().map_err(|e| format!("safety: {e}"))?;
-        let mut safe = SafeInput::new(input, policy.clone(), Arc::new(SystemClock::default()))
-            .map_err(|e| format!("safety: {e}"))?;
-        if !policy.allow_windows.is_empty() {
+        let windows: Option<Arc<dyn crate::safety::WindowSource>> = if policy
+            .allow_windows
+            .is_empty()
+        {
+            None
+        } else {
             let command = match (&self.safety.window_command, &self.input) {
-                (Some(command), _) => command.clone(),
-                (None, InputConfig::Sendinput { command, .. }) => {
-                    let mut command = command.clone();
-                    command.push("foreground".into());
-                    command
-                }
-                (None, _) => {
-                    return Err("safety: allow_windows needs window_command for this input backend (it cannot see the focused window itself)".into())
-                }
-            };
+                    (Some(command), _) => command.clone(),
+                    (None, InputConfig::Sendinput { command, .. }) => {
+                        let mut command = command.clone();
+                        command.push("foreground".into());
+                        command
+                    }
+                    (None, _) => {
+                        return Err("safety: allow_windows needs window_command for this input backend (it cannot see the focused window itself)".into())
+                    }
+                };
             non_empty(&command, "safety window_command")?;
-            safe = safe.with_window_source(Arc::new(CommandWindows::new(command)));
+            Some(Arc::new(CommandWindows::new(command)))
+        };
+        // Every backend, the default and the alternatives, gets its own guard with the same policy
+        // (the limits count per backend; the stop file, the blocked keys and the allowed windows
+        // are the same for all).
+        let guard = |input: Arc<dyn InputBackend>| -> Result<Arc<dyn InputBackend>, String> {
+            let mut safe = SafeInput::new(input, policy.clone(), Arc::new(SystemClock::default()))
+                .map_err(|e| format!("safety: {e}"))?;
+            if let Some(windows) = &windows {
+                safe = safe.with_window_source(windows.clone());
+            }
+            Ok(Arc::new(safe))
+        };
+        let input = guard(input)?;
+        let mut alternatives = Vec::new();
+        for (name, config) in &self.input_alternatives {
+            if name.is_empty() || name == "default" {
+                return Err(format!(
+                    "input_alternatives: {name:?} is not a usable name (`default` is the profile's own input)"
+                ));
+            }
+            let built = build_input(config, &capture)
+                .map_err(|e| format!("input_alternatives.{name}: {e}"))?;
+            alternatives.push((name.clone(), guard(built)?));
         }
-        let input: Arc<dyn InputBackend> = Arc::new(safe);
         let max_long_edge = self.max_long_edge.unwrap_or(DEFAULT_MAX_LONG_EDGE);
         if max_long_edge == 0 {
             return Err("max_long_edge must be at least 1".into());
@@ -382,11 +365,71 @@ impl Profile {
             .safety
             .confirm_keys()
             .map_err(|e| format!("safety: {e}"))?;
-        Ok(ComputerUse::new(capture, input)
+        let mut server = ComputerUse::new(capture, input)
             .with_max_long_edge(max_long_edge)
             .with_confirm_keys(confirm_keys)
-            .with_blocked_keys(policy.blocked_keys))
+            .with_blocked_keys(policy.blocked_keys);
+        for (name, input) in alternatives {
+            server = server.with_alternative(&name, input);
+        }
+        Ok(server)
     }
+}
+
+/// Builds one input backend from its configuration.
+fn build_input(
+    config: &InputConfig,
+    capture: &Arc<dyn CaptureBackend>,
+) -> Result<Arc<dyn InputBackend>, String> {
+    let input: Arc<dyn InputBackend> = match config {
+        InputConfig::None => Arc::new(NoInput),
+        InputConfig::Sendinput {
+            command,
+            timeout_secs: t,
+        } => {
+            non_empty(command, "input")?;
+            let mut input = CommandInput::sendinput(command.clone());
+            if let Some(t) = timeout(*t, "input")? {
+                input = input.timeout(t);
+            }
+            Arc::new(input)
+        }
+        InputConfig::Session {
+            command,
+            timeout_secs: t,
+            start_timeout_secs: st,
+        } => {
+            non_empty(command, "input")?;
+            let mut input = SessionInput::new(command.clone());
+            if let Some(t) = timeout(*t, "input")? {
+                input = input.timeout(t);
+            }
+            if let Some(t) = start_timeout(*st, "input")? {
+                input = input.start_timeout(t);
+            }
+            Arc::new(input)
+        }
+        InputConfig::HidSerial {
+            port,
+            hid_space,
+            layout,
+            timeout_secs: t,
+        } => {
+            if port.is_empty() {
+                return Err("input: port must name a serial port".into());
+            }
+            let mut client = HidClient::serial(port.clone());
+            if let Some(t) = timeout(*t, "input")? {
+                client = client.timeout(t);
+            }
+            let space = hid_space.map_or(computer_use_core::HidSpace::Primary, Into::into);
+            Arc::new(
+                HidInput::new(client, capture.clone(), space)
+                    .with_layout(layout.map_or(Layout::Us, Into::into)),
+            )
+        }
+    };
+    Ok(input)
 }
 
 /// `$XDG_CONFIG_HOME` or `~/.config` (`%APPDATA%` on Windows), then

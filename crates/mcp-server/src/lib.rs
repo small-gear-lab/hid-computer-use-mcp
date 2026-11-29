@@ -39,6 +39,8 @@ pub const DEFAULT_MAX_LONG_EDGE: u32 = 1568;
 pub struct ComputerUse {
     capture: Arc<dyn CaptureBackend>,
     input: Arc<dyn InputBackend>,
+    /// Other input backends, chosen with the `via` argument.
+    alternatives: Arc<std::collections::BTreeMap<String, Arc<dyn InputBackend>>>,
     max_long_edge: u32,
     last_screenshot: Arc<Mutex<Option<ScreenshotMeta>>>,
     /// Key combinations that run only after a person confirms them (see `confirm_key`).
@@ -80,6 +82,10 @@ pub struct After {
     /// Also return a fresh screenshot of the same monitor, taken after `settle_ms`. Click
     /// coordinates then refer to it. Defaults to false.
     pub return_screenshot: Option<bool>,
+    /// Which input backend to use, when the server was configured with alternatives (see the
+    /// `input_alternatives` of the profile). Leave it out for the default. `default` names the
+    /// default explicitly. The server never switches by itself.
+    pub via: Option<String>,
 }
 
 /// How long a person has to answer a confirmation before it counts as a refusal.
@@ -247,10 +253,37 @@ impl ComputerUse {
         Self {
             capture,
             input,
+            alternatives: Arc::default(),
             max_long_edge: DEFAULT_MAX_LONG_EDGE,
             last_screenshot: Arc::default(),
             confirm_keys: Arc::default(),
             blocked_keys: Arc::default(),
+        }
+    }
+
+    /// Adds an input backend that a call can choose with `via = name`. `default` is reserved
+    /// for the backend given to [`Self::new`].
+    pub fn with_alternative(mut self, name: &str, input: Arc<dyn InputBackend>) -> Self {
+        let mut all = (*self.alternatives).clone();
+        all.insert(name.to_string(), input);
+        self.alternatives = Arc::new(all);
+        self
+    }
+
+    /// The input backend a call asked for: the default unless `via` names another. An unknown
+    /// name is an error that lists the choices; there is never a silent fallback, because a
+    /// different backend can act differently (what it reaches, what a click does).
+    fn backend(&self, after: &After) -> Result<Arc<dyn InputBackend>, Error> {
+        match after.via.as_deref() {
+            None | Some("default") => Ok(self.input.clone()),
+            Some(name) => self.alternatives.get(name).cloned().ok_or_else(|| {
+                let mut names = vec!["default".to_string()];
+                names.extend(self.alternatives.keys().cloned());
+                Error::InvalidArgument(format!(
+                    "no input backend called {name:?}; choose one of: {}",
+                    names.join(", ")
+                ))
+            }),
         }
     }
 
@@ -282,7 +315,7 @@ impl ComputerUse {
 
     /// Maps a position in the latest screenshot to desktop pixels, after checking that
     /// the input backend can reach that monitor (never send input somewhere else).
-    fn locate(&self, p: Point) -> Result<Point, Error> {
+    fn locate(&self, input: &dyn InputBackend, p: Point) -> Result<Point, Error> {
         let meta = self.last_screenshot().ok_or_else(|| {
             Error::InvalidArgument(
                 "take a screenshot first: coordinates refer to the latest screenshot".into(),
@@ -294,7 +327,7 @@ impl ComputerUse {
             .into_iter()
             .find(|m| m.index == meta.monitor)
             .ok_or(Error::MonitorNotFound(meta.monitor))?;
-        self.input.capabilities().ensure_reach(&monitor)?;
+        input.capabilities().ensure_reach(&monitor)?;
         Ok(image_to_desktop(&meta, p))
     }
 
@@ -495,8 +528,9 @@ impl ComputerUse {
         finish(
             blocking(move || {
                 p.after.validate()?;
-                let to = this.locate(Point { x: p.x, y: p.y })?;
-                this.input.mouse_move(to)?;
+                let input = this.backend(&p.after)?;
+                let to = this.locate(&*input, Point { x: p.x, y: p.y })?;
+                input.mouse_move(to)?;
                 this.report(
                     &p.after,
                     text(format!("moved to desktop ({}, {})", to.x, to.y)),
@@ -514,6 +548,7 @@ impl ComputerUse {
         finish(
             blocking(move || {
                 p.after.validate()?;
+                let input = this.backend(&p.after)?;
                 let count = p.count.unwrap_or(1);
                 if !(1..=3).contains(&count) {
                     return Err(Error::InvalidArgument("count must be 1, 2 or 3".into()));
@@ -522,11 +557,11 @@ impl ComputerUse {
                 let at = optional_point(p.x, p.y)?;
                 let mut message = format!("clicked {button:?} x{count}");
                 if let Some(at) = at {
-                    let to = this.locate(at)?;
-                    this.input.mouse_move(to)?;
+                    let to = this.locate(&*input, at)?;
+                    input.mouse_move(to)?;
                     message.push_str(&format!(" at desktop ({}, {})", to.x, to.y));
                 }
-                this.input.mouse_click(button, count)?;
+                input.mouse_click(button, count)?;
                 this.report(&p.after, text(message))
             })
             .await,
@@ -540,19 +575,26 @@ impl ComputerUse {
         finish(
             blocking(move || {
                 p.after.validate()?;
+                let input = this.backend(&p.after)?;
                 // Resolve both ends first so a bad target cannot leave a button held down.
-                let from = this.locate(Point {
-                    x: p.from_x,
-                    y: p.from_y,
-                })?;
-                let to = this.locate(Point {
-                    x: p.to_x,
-                    y: p.to_y,
-                })?;
-                this.input.mouse_move(from)?;
-                this.input.mouse_button(MouseButton::Left, true)?;
-                let moved = this.input.mouse_move(to);
-                let released = this.input.mouse_button(MouseButton::Left, false);
+                let from = this.locate(
+                    &*input,
+                    Point {
+                        x: p.from_x,
+                        y: p.from_y,
+                    },
+                )?;
+                let to = this.locate(
+                    &*input,
+                    Point {
+                        x: p.to_x,
+                        y: p.to_y,
+                    },
+                )?;
+                input.mouse_move(from)?;
+                input.mouse_button(MouseButton::Left, true)?;
+                let moved = input.mouse_move(to);
+                let released = input.mouse_button(MouseButton::Left, false);
                 moved.and(released)?;
                 this.report(
                     &p.after,
@@ -573,6 +615,7 @@ impl ComputerUse {
         finish(
             blocking(move || {
                 p.after.validate()?;
+                let input = this.backend(&p.after)?;
                 let (dx, dy) = (p.dx.unwrap_or(0), p.dy.unwrap_or(0));
                 if dx == 0 && dy == 0 {
                     return Err(Error::InvalidArgument("give dx and/or dy".into()));
@@ -586,9 +629,9 @@ impl ComputerUse {
                     )));
                 }
                 if let Some(at) = optional_point(p.x, p.y)? {
-                    this.input.mouse_move(this.locate(at)?)?;
+                    input.mouse_move(this.locate(&*input, at)?)?;
                 }
-                this.input.scroll(dx, dy)?;
+                input.scroll(dx, dy)?;
                 this.report(&p.after, text(format!("scrolled by ({dx}, {dy})")))
             })
             .await,
@@ -602,7 +645,8 @@ impl ComputerUse {
         finish(
             blocking(move || {
                 p.after.validate()?;
-                this.input.type_text(&p.text)?;
+                let input = this.backend(&p.after)?;
+                input.type_text(&p.text)?;
                 this.report(
                     &p.after,
                     text(format!("typed {} characters", p.text.chars().count())),
@@ -628,6 +672,10 @@ impl ComputerUse {
             Ok(combo) => combo,
             Err(e) => return finish(Err(e)),
         };
+        let input = match self.backend(&p.after) {
+            Ok(input) => input,
+            Err(e) => return finish(Err(e)),
+        };
         // Blocked wins: the backend refuses it, and asking first would be a pointless question.
         if self.confirm_keys.contains(&combo) && !self.blocked_keys.contains(&combo) {
             if let Err(e) = self.confirm_key(&ctx, &combo).await {
@@ -637,11 +685,36 @@ impl ComputerUse {
         let this = self.clone();
         finish(
             blocking(move || {
-                this.input.key(&combo)?;
+                input.key(&combo)?;
                 this.report(&p.after, text(format!("pressed {combo}")))
             })
             .await,
         )
+    }
+}
+
+impl ComputerUse {
+    #[doc(hidden)]
+    pub fn instructions_for_tests(&self) -> String {
+        self.instructions()
+    }
+
+    fn instructions(&self) -> String {
+        let mut text =
+            "Take a `screenshot` first (`list_monitors` shows the monitors); `zoom` looks \
+                        closer at a region. Mouse coordinates are pixels of the latest screenshot \
+                        or zoom."
+                .to_string();
+        if !self.alternatives.is_empty() {
+            let names: Vec<&str> = self.alternatives.keys().map(String::as_str).collect();
+            text.push_str(&format!(
+                " Input tools use the default input backend; the optional `via` argument picks \
+                 another one ({}). A backend reaches different things (a software one cannot \
+                 reach the UAC prompt or the sign-in screen); nothing switches by itself.",
+                names.join(", ")
+            ));
+        }
+        text
     }
 }
 
@@ -653,11 +726,7 @@ impl ServerHandler for ComputerUse {
                 "hid-computer-use-mcp",
                 env!("CARGO_PKG_VERSION"),
             ))
-            .with_instructions(
-                "Take a `screenshot` first (`list_monitors` shows the monitors); `zoom` looks \
-                 closer at a region. Mouse coordinates are pixels of the latest screenshot \
-                 or zoom.",
-            )
+            .with_instructions(self.instructions())
     }
 }
 
