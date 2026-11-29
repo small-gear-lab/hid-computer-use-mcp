@@ -1,0 +1,114 @@
+# Architecture
+
+This document explains how the pieces fit together and why. The README has the short version;
+[protocol.md](protocol.md) specifies the wire format between the host and the USB device.
+
+## The idea
+
+A model that uses a computer needs two things: to **see** the screen and to **act** on it. This
+project keeps those two apart, behind two small traits, so that each can be done in whatever
+way suits the machine being controlled:
+
+```
+                         MCP client (the model)
+                                 |
+                      MCP over stdio (rmcp)
+                                 |
+                       +---------+---------+
+                       |     mcp-server    |   tools, coordinates, config
+                       +----+---------+----+
+                            |         |
+                  CaptureBackend   InputBackend         (traits in `core`)
+                            |         |
+        +-------------------+         +--------------------+-------------------+
+        |                             |                    |                   |
+ capture-command              input-command           hid-serial            NoInput
+ runs capture.exe             runs input.exe          USB HID device      (look-only)
+        |                             |                    |
+  capture-windows              input-windows        M5Stick firmware
+   (capture.exe)               (input.exe, SendInput)   (protocol.md, hid-device-core)
+```
+
+The server never knows which backend it has. Everything specific to one way of capturing or
+injecting lives behind a trait; everything about *what the tools mean* lives in the server.
+
+## Terms
+
+- **Desktop pixels**: positions on the target's virtual desktop in physical pixels. The origin
+  is the primary monitor's top-left, and a monitor placed above or to the left has negative
+  coordinates. This is the one coordinate space backends talk in.
+- **Image pixels**: positions in the screenshot the model sees. The model only ever uses these.
+- **Source**: the rectangle of the desktop a screenshot shows (a whole monitor, or the cropped
+  region of a `zoom`).
+- **Latest screenshot**: the most recent image returned by `screenshot` or `zoom` (or by an
+  action with `return_screenshot`). Pointer tools interpret coordinates against it.
+- **HID space**: the desktop rectangle that an absolute HID device's range (0..=32767) is mapped
+  onto by the target operating system (the primary monitor unless configured otherwise).
+- **Reach**: the monitors an input backend can address (`Capabilities::monitors`).
+- **Profile**: a named choice of capture and input backend in the configuration file.
+
+## Coordinates
+
+Three spaces and two conversions, all in `core`:
+
+```
+image pixels --image_to_desktop--> desktop pixels --desktop_to_hid / normalize_axis--> device range
+```
+
+- The returned size is decided in one place (`fit_long_edge`: long edge at most 1568, aspect
+  ratio kept, rounded, never enlarged).
+- Only the integer sizes in the screenshot metadata (`source` and `image`) are authoritative.
+  `derived.scale` is informational because the two axes can differ slightly after rounding.
+- A point is converted through the centre of its pixel and floored; out-of-range positions are
+  clamped. `normalize_axis` is the single rule for every absolute scale (the HID range and the
+  65535 scale of `SendInput`). Regions (`zoom`) map edges exactly and round outwards.
+- A backend that cannot reach a monitor says so (`Capabilities::ensure_reach`), and the server
+  refuses the action instead of sending input to a different monitor.
+
+## Backends
+
+| | Reaches | Does not reach | Needs on the target |
+| --- | --- | --- | --- |
+| `input.exe` (`SendInput`) | every monitor | UAC prompt, sign-in screen, elevated windows | the helper program |
+| USB HID device | the monitor its range maps onto (primary by default); UAC, sign-in, BIOS | other monitors unless the OS is set up for it | nothing |
+
+Both are needed: injection reaches everything on a normal desktop, while a physical keyboard and
+mouse are the only thing that works at the sign-in screen, in firmware setup, or on a machine
+where nothing can be installed. Which one a profile uses is a configuration choice, never an
+automatic fallback, because silently switching would change what a click does.
+
+Backends that run a helper program do so **once per operation** (`command-runner` adds timeouts
+and kills hung processes). Measured through WSL2 interop this costs about 0.1 s per call, which
+is fine; a resident helper is only worth it if that changes.
+
+## The USB device
+
+The device is a composite USB device (CDC serial + HID keyboard + HID absolute mouse) that
+stays plugged into the target. The host sends it commands over the CDC port using the protocol
+in [protocol.md](protocol.md), and it replays them as HID.
+
+- It is deliberately simple: no key names, no keyboard layouts, no knowledge of monitors. The host
+  sends modifier masks and HID usage IDs and values in the device's own range.
+- `hid-device-core` is the device's logic as a `no_std` state machine (handshake, command
+  validation, emergency stop, releasing held buttons, line framing). It has no dependency on a
+  HAL or a USB stack, so the same code runs on the chip and in host tests, and it is checked
+  against the same sample messages as the host side (`protocol-samples.ndjson`).
+- `hid-serial` is the host side: the client (handshake, answers matched by id, timeouts, refusal
+  while the emergency stop is engaged, reconnect on the next call), a simulated device, and the
+  `InputBackend`. Typing assumes a US layout on the target and supports printable ASCII.
+
+## Failure behaviour
+
+- An action that fails returns a tool result with `isError`, so the model sees the reason.
+- A failed device exchange is never retried silently (a click must not happen twice); the next
+  call reconnects.
+- The device releases everything when the host disappears or a held button goes quiet for 10 s,
+  and an emergency stop on the device blocks all input until released.
+
+## Testing
+
+Everything that does not need an operating system is plain code with tests: planning events for
+`SendInput`, key parsing, conversions, the protocol, the device logic. Backends are tested
+against mocks and a simulated device. Checks that need real hardware are `#[ignore]` tests that
+say how to run them. `scripts/check.sh` runs formatting, clippy (`-D warnings`) and the tests on
+Linux and, from WSL2, natively on Windows.
