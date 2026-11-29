@@ -16,6 +16,9 @@ use serde_json::Value;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Added to an `unknown` answer: what the model can do instead.
+pub const UNKNOWN_HINT: &str = "the IME state of this window cannot be read; type a letter and look at the result (zoom): a Japanese IME turns ka into か";
+
 /// What is known about the IME of the focused window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ImeState {
@@ -35,6 +38,9 @@ impl ImeState {
             None => "unknown",
         };
         let mut json = serde_json::json!({ "ime": ime });
+        if self.open.is_none() {
+            json["hint"] = UNKNOWN_HINT.into();
+        }
         if let Some(conversion) = self.conversion {
             json["conversion"] = conversion.into();
         }
@@ -177,6 +183,14 @@ mod tests {
             serde_json::json!({"ime": "on", "conversion": 25})
         );
         assert_eq!(answer(Some(false), None), serde_json::json!({"ime": "off"}));
-        assert_eq!(answer(None, None), serde_json::json!({"ime": "unknown"}));
+        assert_eq!(
+            answer(None, None),
+            serde_json::json!({"ime": "unknown", "hint": UNKNOWN_HINT})
+        );
+        // a conversion mode can come with an unknown state, and the hint stays
+        assert_eq!(
+            answer(None, Some(9)),
+            serde_json::json!({"ime": "unknown", "conversion": 9, "hint": UNKNOWN_HINT})
+        );
     }
 }

@@ -1371,7 +1371,10 @@ async fn ime_state_says_on_off_or_unknown() {
             },
             json!({"ime": "off"}),
         ),
-        (ImeState::default(), json!({"ime": "unknown"})),
+        (
+            ImeState::default(),
+            json!({"ime": "unknown", "hint": crate::ime::UNKNOWN_HINT}),
+        ),
     ] {
         let rig = rig_with_ime(Ok(state)).await;
         let result = rig.call("ime_state", json!({})).await;

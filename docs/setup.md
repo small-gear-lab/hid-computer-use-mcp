@@ -114,7 +114,9 @@ pointer range is mapped onto (`hid_space`).
    The device's USB serial number is the chip's own MAC address. After flashing a firmware that
    changed it (the first versions used a fixed `0001`), Windows sees a new device and may give it a
    different COM number: look it up in the Device Manager and update `port` in the profile.
-3. **Check the serial port** (nothing is typed or moved by this):
+3. **Check the serial port** (nothing is typed or moved by this; a COM port is opened by one program at a
+   time, so with the MCP server running, which keeps the port once it has used it, this and the real-device
+   tests fail with "access denied" until the server is stopped):
 
    ```sh
    # Windows (PowerShell), from the repository
@@ -184,10 +186,13 @@ pointer range is mapped onto (`hid_space`).
    A key that sets a state is easier to drive than the toggle: `eisu` turned the IME off from on on a unit
    whose Google Japanese Input has 英数 mapped to "disable the IME" (its key settings, per input mode);
    with other settings or another IME it does something else.
-   **`ime_state` can be wrong**: in the new Windows Notepad (a WinUI app) it answered `off` while the IME was
-   on (typing `ka` made a composing か); it was right in a plain Win32 window and in Notepad when the IME was
-   off. The reliable check is to type a letter and look at the result (issue #33). The first 半角/全角 after a
-   window gets the focus also did nothing there.
+   **`ime_state` cannot see everywhere**: in the new Windows Notepad (its text box is a `RichEditD2DPT`,
+   which takes its input through TSF only) the classic IME interface that `input.exe ime` asks answered
+   `off` while the IME was on (typing `ka` made a composing か). Three other ways were tried and did not
+   work: the TSF global compartment never changed, the tray indicator is only an image, and the language bar
+   of that thread could not be reached. So for windows of that kind (`plan::ime_unreadable`) the answer is
+   `unknown` with a hint, and the check that works anywhere is to type a letter and look at the result
+   (issue #33). An app of that kind that is not on the list can still read as `off` while the IME is on.
 
 Where the server runs on a different machine from the target, the serial port has to be reachable
 from the server. From WSL2 that needs `usbipd` (or run the server on Windows); the device itself

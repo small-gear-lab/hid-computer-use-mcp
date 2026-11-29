@@ -3,7 +3,7 @@
 use std::mem::size_of;
 
 use computer_use_core::{MouseButton, Point, Rect};
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, POINT};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HWND, POINT};
 use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -19,9 +19,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, SendMessageTimeoutW, SMTO_ABORTIFHUNG, SM_CXVIRTUALSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WM_IME_CONTROL,
+    GetClassNameW, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, SendMessageTimeoutW,
+    GUITHREADINFO, SMTO_ABORTIFHUNG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN, WM_IME_CONTROL,
 };
 
 use crate::plan::Event;
@@ -188,12 +189,27 @@ const IMC_GETOPENSTATUS: usize = 0x0005;
 
 /// The IME state of the foreground window, asked of the window's default IME window, which works from
 /// another process. `None` when there is no foreground window, it has no IME, or the IME does not answer
-/// (some modern apps keep their own state and leave this window silent).
+/// (some modern apps keep their own state and leave this window silent). Also `None` when the window that
+/// has the keyboard focus is of a kind that takes its input through TSF only (`plan::ime_unreadable`): the
+/// classic interface answers "off" for those whatever the IME is doing, which is worse than no answer.
 pub fn ime() -> Option<Ime> {
     unsafe {
         let hwnd = GetForegroundWindow();
         if hwnd.is_null() {
             return None;
+        }
+        let thread = GetWindowThreadProcessId(hwnd, std::ptr::null_mut());
+        let mut info: GUITHREADINFO = std::mem::zeroed();
+        info.cbSize = size_of::<GUITHREADINFO>() as u32;
+        let focus = if GetGUIThreadInfo(thread, &mut info) != 0 {
+            info.hwndFocus
+        } else {
+            std::ptr::null_mut()
+        };
+        for window in [hwnd, focus] {
+            if !window.is_null() && crate::plan::ime_unreadable(&class_name(window)) {
+                return None;
+            }
         }
         let ime_window = ImmGetDefaultIMEWnd(hwnd);
         if ime_window.is_null() {
@@ -217,6 +233,13 @@ pub fn ime() -> Option<Ime> {
             conversion: ask(IMC_GETCONVERSIONMODE)? as u32,
         })
     }
+}
+
+fn class_name(window: HWND) -> String {
+    let mut buffer = [0u16; 256];
+    let len =
+        unsafe { GetClassNameW(window, buffer.as_mut_ptr(), buffer.len() as i32) }.max(0) as usize;
+    String::from_utf16_lossy(&buffer[..len])
 }
 
 fn process_path(pid: u32) -> Option<String> {

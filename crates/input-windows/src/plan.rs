@@ -220,6 +220,23 @@ fn press(vk: u16, extended: bool) -> [Event; 2] {
     ]
 }
 
+/// Window classes whose text input goes through TSF only: the classic IME interface that `input.exe ime`
+/// asks does not know their IME state and answers "off" whatever it is. `RichEditD2DPT` was measured (the
+/// text box of the new Windows 11 Notepad, with Google Japanese Input: `ka` made a composing か while the
+/// classic interface said off); the others are kinds of window that take their input through TSF by
+/// design and were not tried.
+const TSF_ONLY_CLASSES: &[&str] = &[
+    "RichEditD2DPT",
+    "Windows.UI.Input.InputSite.WindowClass",
+    "Microsoft.UI.Content.DesktopChildSiteBridge",
+    "Windows.UI.Core.CoreWindow",
+];
+
+/// Whether a window of this class is one whose IME state cannot be read (see `TSF_ONLY_CLASSES`).
+pub fn ime_unreadable(class: &str) -> bool {
+    TSF_ONLY_CLASSES.contains(&class)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -389,5 +406,16 @@ mod tests {
         // \r\n is one Enter, a lone \r is one too
         assert_eq!(text("\r\n").len(), 2);
         assert_eq!(text("\r").len(), 2);
+    }
+
+    #[test]
+    fn a_window_that_takes_its_input_through_tsf_only_has_no_readable_ime_state() {
+        assert!(ime_unreadable("RichEditD2DPT"));
+        assert!(ime_unreadable("Windows.UI.Input.InputSite.WindowClass"));
+        // classic windows are asked: edit controls, a WinForms text box, the Notepad frame itself
+        assert!(!ime_unreadable("Edit"));
+        assert!(!ime_unreadable("WindowsForms10.EDIT.app.0.141b42a_r6_ad1"));
+        assert!(!ime_unreadable("Notepad"));
+        assert!(!ime_unreadable(""));
     }
 }
