@@ -24,6 +24,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 pub mod config;
+pub mod foreground;
 mod no_input;
 mod resize;
 pub mod safety;

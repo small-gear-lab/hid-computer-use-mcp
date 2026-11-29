@@ -15,6 +15,7 @@ use serde::Deserialize;
 
 use computer_use_core::{CaptureBackend, InputBackend};
 
+use crate::foreground::CommandWindows;
 use crate::safety::{self, SafeInput, SafetyPolicy, SystemClock};
 use crate::{ComputerUse, NoInput, DEFAULT_MAX_LONG_EDGE};
 
@@ -61,6 +62,21 @@ pub struct SafetyConfig {
     pub confirm_keys: Option<Vec<String>>,
     /// While this file exists, all input is refused.
     pub stop_file: Option<PathBuf>,
+    /// When set and not empty, input is sent only while the focused window matches one of
+    /// these entries (`exe` = executable file name, `title` = text the title contains; both
+    /// must match when both are given). If the focused window cannot be determined, nothing
+    /// is sent.
+    pub allow_windows: Option<Vec<AllowWindow>>,
+    /// Prints the focused window as JSON. Defaults to the `sendinput` input command followed
+    /// by `foreground`; needed for any other input backend when `allow_windows` is set.
+    pub window_command: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AllowWindow {
+    pub exe: Option<String>,
+    pub title: Option<String>,
 }
 
 impl SafetyConfig {
@@ -82,6 +98,18 @@ impl SafetyConfig {
             policy.blocked_keys = safety::parse_keys("blocked_keys", keys)?;
         }
         policy.stop_file = self.stop_file.clone();
+        for (i, rule) in self.allow_windows.iter().flatten().enumerate() {
+            let blank = |v: &Option<String>| v.as_deref().is_none_or(|s| s.trim().is_empty());
+            if blank(&rule.exe) && blank(&rule.title) {
+                return Err(format!(
+                    "allow_windows[{i}] needs a non-empty exe or title (an empty entry would allow every window)"
+                ));
+            }
+            policy.allow_windows.push(safety::WindowRule {
+                exe: rule.exe.clone().filter(|s| !s.trim().is_empty()),
+                title: rule.title.clone().filter(|s| !s.trim().is_empty()),
+            });
+        }
         Ok(policy)
     }
 }
@@ -268,10 +296,24 @@ impl Profile {
             }
         };
         let policy = self.safety.policy().map_err(|e| format!("safety: {e}"))?;
-        let input: Arc<dyn InputBackend> = Arc::new(
-            SafeInput::new(input, policy.clone(), Arc::new(SystemClock::default()))
-                .map_err(|e| format!("safety: {e}"))?,
-        );
+        let mut safe = SafeInput::new(input, policy.clone(), Arc::new(SystemClock::default()))
+            .map_err(|e| format!("safety: {e}"))?;
+        if !policy.allow_windows.is_empty() {
+            let command = match (&self.safety.window_command, &self.input) {
+                (Some(command), _) => command.clone(),
+                (None, InputConfig::Sendinput { command, .. }) => {
+                    let mut command = command.clone();
+                    command.push("foreground".into());
+                    command
+                }
+                (None, _) => {
+                    return Err("safety: allow_windows needs window_command for this input backend (it cannot see the focused window itself)".into())
+                }
+            };
+            non_empty(&command, "safety window_command")?;
+            safe = safe.with_window_source(Arc::new(CommandWindows::new(command)));
+        }
+        let input: Arc<dyn InputBackend> = Arc::new(safe);
         let max_long_edge = self.max_long_edge.unwrap_or(DEFAULT_MAX_LONG_EDGE);
         if max_long_edge == 0 {
             return Err("max_long_edge must be at least 1".into());

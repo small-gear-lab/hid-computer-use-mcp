@@ -123,6 +123,12 @@ every profile gets it, on by default:
 - **Stop file**: while the `stop_file` exists, all input is refused. Creating a file is the
   quickest way to stop the model from outside; the USB device has its own button for the same
   purpose ([protocol.md](protocol.md)).
+- **Allowed windows** (`allow_windows`, off by default): input is sent only while the focused window
+  matches an entry (executable file name and/or title text). The focus is read before every
+  operation (`input.exe foreground` on Windows), and an unknown focus (no window, an error, an
+  unreadable path of an elevated process) refuses, so it fails closed. Limit: a click goes to the
+  window under the pointer, which can differ from the focused one, so this guards typing and keys
+  well and clicks only as far as the focus follows the pointer.
 - **Releasing is always allowed.** Letting go of a mouse button is never refused or counted, so a
   limit that trips in the middle of a drag cannot leave a button held down.
 

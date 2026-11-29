@@ -403,3 +403,39 @@ fn the_keyboard_layout_is_configurable_and_defaults_to_us() {
         hid_serial::Layout::Us
     );
 }
+
+#[test]
+fn allow_windows_is_configured_and_needs_a_way_to_see_the_window() {
+    let err = profile_with("[profiles.p.safety]\nallow_windows = [{ exe = \"notepad.exe\" }]\n")
+        .err()
+        .unwrap();
+    assert!(err.contains("window_command"), "{err}");
+    assert!(profile_with(
+        "[profiles.p.safety]\nallow_windows = [{ exe = \"notepad.exe\" }]\nwindow_command = [\"fg\"]\n"
+    )
+    .is_ok());
+}
+
+#[test]
+fn the_sendinput_command_also_finds_the_window() {
+    let text = "[profiles.p.capture]\nbackend=\"command\"\ncommand=[\"c\"]\n[profiles.p.input]\nbackend=\"sendinput\"\ncommand=[\"input.exe\"]\n[profiles.p.safety]\nallow_windows = [{ title = \"Untitled\" }]\n";
+    assert!(Config::parse(text)
+        .unwrap()
+        .profile(None)
+        .unwrap()
+        .1
+        .build()
+        .is_ok());
+}
+
+#[test]
+fn an_empty_allow_entry_is_refused_because_it_would_allow_everything() {
+    for entry in ["{}", "{ exe = \"\" }", "{ title = \"  \" }"] {
+        let err = profile_with(&format!(
+            "[profiles.p.safety]\nallow_windows = [{entry}]\nwindow_command = [\"fg\"]\n"
+        ))
+        .err()
+        .unwrap();
+        assert!(err.contains("allow_windows[0]"), "{entry}: {err}");
+    }
+}

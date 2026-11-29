@@ -585,3 +585,122 @@ fn keys_parse_with_the_offending_one_named() {
         }]
     );
 }
+
+// ---- allowed windows -----------------------------------------------------------
+
+struct FakeWindows(Mutex<Result<Option<Window>>>);
+
+impl FakeWindows {
+    fn showing(exe: Option<&str>, title: &str) -> Arc<Self> {
+        Arc::new(Self(Mutex::new(Ok(Some(Window {
+            exe: exe.map(str::to_owned),
+            title: title.to_owned(),
+        })))))
+    }
+    fn set(&self, value: Result<Option<Window>>) {
+        *self.0.lock().unwrap() = value;
+    }
+}
+
+impl WindowSource for FakeWindows {
+    fn foreground(&self) -> Result<Option<Window>> {
+        match &*self.0.lock().unwrap() {
+            Ok(w) => Ok(w.clone()),
+            Err(e) => Err(Error::Backend(e.to_string())),
+        }
+    }
+}
+
+fn notepad_only() -> SafetyPolicy {
+    SafetyPolicy {
+        allow_windows: vec![WindowRule {
+            exe: Some("notepad.exe".into()),
+            title: None,
+        }],
+        ..unlimited()
+    }
+}
+
+fn windowed(policy: SafetyPolicy, source: Arc<FakeWindows>) -> Rig {
+    let mock = Arc::new(MockInput::reaching_all());
+    let safe = SafeInput::new(mock.clone(), policy, Arc::new(FakeClock::new()))
+        .unwrap()
+        .with_window_source(source);
+    Rig {
+        safe,
+        mock,
+        clock: FakeClock::new(),
+    }
+}
+
+#[test]
+fn an_allowed_window_lets_input_through_and_another_does_not() {
+    let source = FakeWindows::showing(Some(r"C:\Windows\System32\NOTEPAD.EXE"), "a.txt");
+    let r = windowed(notepad_only(), source.clone());
+    r.safe.type_text("hi").unwrap();
+
+    source.set(Ok(Some(Window {
+        exe: Some(r"C:\Program Files\Bank\bank.exe".into()),
+        title: "Transfer".into(),
+    })));
+    let message = blocked(r.safe.type_text("secret"));
+    assert!(
+        message.contains("bank.exe") && message.contains("allow_windows"),
+        "{message}"
+    );
+    assert_eq!(
+        r.mock.events().len(),
+        1,
+        "only the first reached the backend"
+    );
+}
+
+#[test]
+fn an_undeterminable_window_fails_closed() {
+    let source = FakeWindows::showing(Some("notepad.exe"), "x");
+    let r = windowed(notepad_only(), source.clone());
+    source.set(Ok(None));
+    assert!(blocked(r.safe.mouse_move(at(1))).contains("no window"));
+    source.set(Err(Error::Backend("boom".into())));
+    assert!(blocked(r.safe.mouse_move(at(1))).contains("cannot tell"));
+    // An elevated process whose path cannot be read does not match an exe rule.
+    source.set(Ok(Some(Window {
+        exe: None,
+        title: "x".into(),
+    })));
+    blocked(r.safe.mouse_move(at(1)));
+    assert!(r.mock.events().is_empty());
+}
+
+#[test]
+fn without_a_window_source_an_allow_list_refuses_everything() {
+    let r = rig(notepad_only());
+    assert!(blocked(r.safe.mouse_move(at(1))).contains("window_command"));
+}
+
+#[test]
+fn releasing_a_button_ignores_the_allow_list() {
+    let source = FakeWindows::showing(Some("other.exe"), "x");
+    let r = windowed(notepad_only(), source);
+    r.safe.mouse_button(MouseButton::Left, false).unwrap();
+}
+
+#[test]
+fn rules_match_every_field_they_set() {
+    let w = Window {
+        exe: Some("/usr/bin/Firefox".into()),
+        title: "Docs - Mozilla".into(),
+    };
+    let rule = |exe: Option<&str>, title: Option<&str>| WindowRule {
+        exe: exe.map(Into::into),
+        title: title.map(Into::into),
+    };
+    assert!(rule(Some("firefox"), None).matches(&w));
+    assert!(rule(None, Some("mozilla")).matches(&w));
+    assert!(rule(Some("firefox"), Some("docs")).matches(&w));
+    assert!(!rule(Some("firefox"), Some("mail")).matches(&w));
+    assert!(
+        !rule(Some("fire"), None).matches(&w),
+        "the file name must match whole"
+    );
+}

@@ -46,6 +46,13 @@ blocked_keys = []
 # While this file exists, all input is refused (releasing a mouse button still works). Create
 # it to stop the model at once, delete it to resume.
 stop_file = "/tmp/hid-computer-use-mcp.stop"
+# Send input only while the focused window matches one of these (exe = executable file name,
+# title = text the title contains, both ignore case; when both are given both must match). If
+# the focused window cannot be determined, nothing is sent. Not set = any window. With the
+# sendinput backend the focused window is read with `input.exe foreground`; any other backend
+# needs window_command (a command that prints {"path": ..., "title": ...} as JSON).
+# allow_windows = [{ exe = "notepad.exe" }, { title = "Untitled" }]
+# window_command = ["input.exe", "foreground"]
 
 # Look only: screenshots work, every input operation is refused.
 [profiles.look-only]

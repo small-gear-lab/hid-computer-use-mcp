@@ -27,6 +27,56 @@ pub const DEFAULT_CONFIRM_KEYS: &[&str] = &[
     "ctrl+shift+esc",
 ];
 
+/// The window that has the keyboard focus on the machine being controlled.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Window {
+    /// Full path of the executable, `None` if it cannot be read (an elevated process).
+    pub exe: Option<String>,
+    pub title: String,
+}
+
+impl std::fmt::Display for Window {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} \"{}\"",
+            self.exe.as_deref().unwrap_or("an unknown program"),
+            self.title
+        )
+    }
+}
+
+/// Tells which window has the keyboard focus. An error or `None` (no window, such as a lock
+/// screen) makes a guarded operation fail closed when an allow list is set.
+pub trait WindowSource: Send + Sync {
+    fn foreground(&self) -> Result<Option<Window>>;
+}
+
+/// One entry of the window allow list. A window matches when every field that is set matches.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WindowRule {
+    /// The executable's file name, compared without regard to case (`notepad.exe`).
+    pub exe: Option<String>,
+    /// Text the window title must contain, without regard to case.
+    pub title: Option<String>,
+}
+
+impl WindowRule {
+    pub fn matches(&self, window: &Window) -> bool {
+        let exe_ok = self.exe.as_ref().is_none_or(|want| {
+            window.exe.as_deref().is_some_and(|path| {
+                let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+                name.eq_ignore_ascii_case(want)
+            })
+        });
+        let title_ok = self
+            .title
+            .as_ref()
+            .is_none_or(|want| window.title.to_lowercase().contains(&want.to_lowercase()));
+        exe_ok && title_ok
+    }
+}
+
 pub const DEFAULT_MAX_PER_SECOND: u32 = 20;
 pub const DEFAULT_MAX_PER_MINUTE: u32 = 600;
 
@@ -74,6 +124,9 @@ pub struct SafetyPolicy {
     pub blocked_keys: Vec<KeyCombo>,
     /// While this file exists, every operation except releasing a button is refused.
     pub stop_file: Option<PathBuf>,
+    /// When not empty, an operation runs only while the foreground window matches one of
+    /// these. Needs a [`WindowSource`]; without one everything is refused.
+    pub allow_windows: Vec<WindowRule>,
 }
 
 impl Default for SafetyPolicy {
@@ -87,6 +140,7 @@ impl Default for SafetyPolicy {
             // by a person instead (see DEFAULT_CONFIRM_KEYS).
             blocked_keys: Vec::new(),
             stop_file: None,
+            allow_windows: Vec::new(),
         }
     }
 }
@@ -119,6 +173,7 @@ pub struct SafeInput {
     inner: Arc<dyn InputBackend>,
     policy: SafetyPolicy,
     clock: Arc<dyn Clock>,
+    windows: Option<Arc<dyn WindowSource>>,
     state: Mutex<State>,
 }
 
@@ -149,11 +204,42 @@ impl SafeInput {
             inner,
             policy,
             clock,
+            windows: None,
             state: Mutex::new(State {
                 recent: VecDeque::new(),
                 log,
             }),
         })
+    }
+
+    /// Where to ask which window has the focus (used when `allow_windows` is not empty).
+    pub fn with_window_source(mut self, source: Arc<dyn WindowSource>) -> Self {
+        self.windows = Some(source);
+        self
+    }
+
+    /// `Some(reason)` when the foreground window is not allowed. Fails closed: a window that
+    /// cannot be determined is not allowed.
+    fn window_refusal(&self) -> Option<String> {
+        if self.policy.allow_windows.is_empty() {
+            return None;
+        }
+        let Some(source) = &self.windows else {
+            return Some(
+                "allow_windows is set but there is no way to see the foreground window (window_command)"
+                    .into(),
+            );
+        };
+        match source.foreground() {
+            Err(e) => Some(format!(
+                "cannot tell which window has the focus ({e}); allow_windows is set, so nothing is sent"
+            )),
+            Ok(None) => Some("no window has the focus; allow_windows is set, so nothing is sent".into()),
+            Ok(Some(w)) if self.policy.allow_windows.iter().any(|r| r.matches(&w)) => None,
+            Ok(Some(w)) => Some(format!(
+                "the focused window ({w}) is not in allow_windows; focus an allowed window or change the list in the safety settings"
+            )),
+        }
     }
 
     pub fn policy(&self) -> &SafetyPolicy {
@@ -243,6 +329,8 @@ impl SafeInput {
             Some(format!(
                 "{combo} is blocked by the safety settings (blocked_keys). Change that list in the profile to allow it."
             ))
+        } else if let Some(reason) = self.window_refusal() {
+            Some(reason)
         } else {
             self.admit(&mut state, now).err()
         };
