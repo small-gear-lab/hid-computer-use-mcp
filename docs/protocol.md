@@ -44,6 +44,9 @@ anything about monitors. The host converts everything to HID values.
 | `key_taps` | `taps`: array of `[modifiers, usage]`, at most 32 | `key_tap` for each entry, in order (for typing text). |
 | `release_all` | | Releases every key and mouse button. |
 
+The keyboard's report descriptor declares usages up to 0x91 (`KEYBOARD_MAX_USAGE`; the Japanese keys are
+0x35, 0x88, 0x8A, 0x8B and 0x39), and a host ignores a usage its descriptor does not declare.
+
 `modifiers` is the HID modifier byte: bit 0 left Ctrl, 1 left Shift, 2 left Alt, 3 left GUI
 (Windows / Super), bits 4-7 the right-hand ones. `usage` is a *USB HID keyboard usage ID* (page
 0x07), i.e. a physical key position, e.g. 0x04 is the key that is `A` on a US keyboard.
@@ -88,9 +91,10 @@ Events have no `id`:
 {"event": "resume"}
 ```
 
-- `stop`: the emergency stop was engaged on the device (button). The device has released
-  everything and rejects every command except `hello` and `ping` with `stopped`.
-- `resume`: the emergency stop was released.
+- `stop`: the emergency stop was engaged on the device (KEY1, or opening the settings menu with both
+  buttons held). The device has released everything and rejects every command except `hello` and
+  `ping` with `stopped`.
+- `resume`: the emergency stop was released (KEY2; leaving the settings menu does not resume).
 
 The host refuses to send input while stopped, and unknown events are ignored.
 

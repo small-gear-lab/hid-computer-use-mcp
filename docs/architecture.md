@@ -43,7 +43,8 @@ injecting lives behind a trait; everything about *what the tools mean* lives in 
 - **Latest screenshot**: the most recent image returned by `screenshot` or `zoom` (or by an
   action with `return_screenshot`). Pointer tools interpret coordinates against it.
 - **HID space**: the desktop rectangle that an absolute HID device's range (0..=32767) is mapped
-  onto by the target operating system (the primary monitor unless configured otherwise).
+  onto by the target operating system (the primary monitor unless configured otherwise; the whole
+  virtual desktop on Windows with `drivers/mousevdesk` installed, `hid_space = "virtual_desktop"`).
 - **Reach**: the monitors an input backend can address (`Capabilities::monitors`).
 - **Profile**: a named choice of capture and input backend in the configuration file.
 
@@ -70,7 +71,7 @@ image pixels --image_to_desktop--> desktop pixels --desktop_to_hid / normalize_a
 | | Reaches | Does not reach | Needs on the target |
 | --- | --- | --- | --- |
 | `input.exe` (`SendInput`) | every monitor | UAC prompt, sign-in screen, elevated windows | the helper program |
-| USB HID device | the monitor its range maps onto (primary by default); UAC, sign-in, BIOS | other monitors unless the OS is set up for it | nothing |
+| USB HID device | the monitor its range maps onto (primary by default); UAC, sign-in, BIOS | other monitors unless the OS is set up for it (on Windows: `drivers/mousevdesk`) | nothing |
 
 Both are needed: injection reaches everything on a normal desktop, while a physical keyboard and
 mouse are the only thing that works at the sign-in screen, in firmware setup, or on a machine
@@ -87,6 +88,17 @@ is fine. Where a permission is asked once per session (the GNOME portals) a **re
 used instead (`session` backends, [helper-session.md](helper-session.md)): it is started once and
 kept, and a request that failed is never repeated.
 
+### Reading the target's state
+
+Some things the model needs to know cannot be had from the input device, which is only a keyboard:
+the **focused window** (for `allow_windows`) and the **IME state** (`ime_state`). Both are read on the
+target by a helper command that prints JSON (`input.exe foreground`, `input.exe ime` on Windows;
+`CommandWindows`, `CommandIme` in `mcp-server`). With a `sendinput` input the commands default to
+that helper; with the USB device as the input the profile names them (`window_command`,
+`ime_command`). Where nothing can read it, the tool says so (or answers `unknown`) rather than
+guessing: typing Japanese is done with keys, and 半角/全角 only toggles the IME, so a model looks
+before it presses.
+
 ## The USB device
 
 The device is a composite USB device (CDC serial + HID keyboard + HID absolute mouse) that
@@ -101,7 +113,12 @@ in [protocol.md](protocol.md), and it replays them as HID.
   against the same sample messages as the host side (`protocol-samples.ndjson`).
 - `hid-serial` is the host side: the client (handshake, answers matched by id, timeouts, refusal
   while the emergency stop is engaged, reconnect on the next call), a simulated device, and the
-  `InputBackend`. Typing assumes a US layout on the target and supports printable ASCII.
+  `InputBackend`. Typing supports printable ASCII on a US or a JIS layout (the profile's `layout`:
+  a usage is a key position, so the host has to know the target's layout). Japanese is not typed as
+  characters: the IME keys exist as named keys (`zenkakuhankaku`, `henkan`, `muhenkan`,
+  `katakanahiragana`, `eisu`), and a software backend (`via`) can type any Unicode text.
+- The device also has a small **settings menu** on its two buttons (screen rotation, kept in its
+  flash). Opening it engages the emergency stop, and leaving it keeps the device stopped.
 
 ## Safeguards
 
@@ -139,7 +156,7 @@ every profile gets it, on by default:
   limit that trips in the middle of a drag cannot leave a button held down.
 
 A refusal is a tool error (`isError`) whose text says why and which setting to change. Looking
-(`screenshot`, `zoom`, `list_monitors`) is never limited, so a stopped model can still see.
+(`screenshot`, `zoom`, `list_monitors`, `ime_state`) is never limited, so a stopped model can still see.
 
 ## Failure behaviour
 

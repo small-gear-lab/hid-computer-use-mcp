@@ -37,8 +37,9 @@ RESET 21, backlight 38; infrared TX 46, RX 42; I²S audio 14–18; the HAT conne
 GPIO 1–8, 9, 10, 43, 44. The device has **three** buttons (the schematic's `BUTTON … KEY*3`): KEY1 (GPIO11, the front button
 under the display) and KEY2 (GPIO12) are plain inputs of the SoC, and the **power button** is a
 separate switch (S1, the `PWR_BTN` net) that goes to the M5PM1, not to a GPIO. The sticker on the
-back (`HOLD: BOOT  Double: OFF  Press: ON`) describes the power button, not KEY1. Which physical
-button is which is to be confirmed on the device (the side button is the likely power button).
+back (`HOLD: BOOT  Double: OFF  Press: ON`) describes the power button, not KEY1. On the unit, the power
+button is the small separate one (see "Entering download mode" below); KEY1 and KEY2 are the two the
+firmware reads.
 
 ## Power
 
@@ -56,7 +57,9 @@ button is which is to be confirmed on the device (the side button is the likely 
 
 - The USB device uses the native USB pins directly (GPIO19/20), no external PHY.
 - The emergency stop can use KEY1 and KEY2 as plain inputs: no M5PM1 setup, no internal pull-up
-  needed (the board has one); debouncing is already partly done by the 1 nF capacitor.
+  needed (the board has one); debouncing is already partly done by the 1 nF capacitor. Both held for two
+  seconds open the settings menu (`hid-device-core` `menu`, `buttons`), where KEY1 moves the cursor and
+  KEY2 chooses.
 - GPIO0 must not be driven by the firmware.
 - The USB-Serial/JTAG controller and the USB OTG controller share the same USB pins on the
   ESP32-S3, so once the OTG device is running, the console cannot also use the USB port. Logs
@@ -86,8 +89,9 @@ be told to enter download mode over I2C (`CMD` = 11 in the command register).
   (`G38_LCD_BL`), which suggested the opposite; the unit showed it lit on high.
 - The panel is an ST7789 on SPI2 (MOSI 39, SCK 40, CS 41, DC 45, RESET 21), 240x135 in landscape
   with the usual offsets for a 135x240 module (column 40, row 52), MADCTL 0xA0 (the picture turned half a
-  turn from the usual landscape, 0x60, because it is easier to read that way on the user's desk),
-  colour inversion on.
+  turn from the usual landscape, 0x60, which is the default because it is easier to read that way on the
+  user's desk), colour inversion on. The settings menu switches between the two (`0 DEG` = 0xA0 with row
+  52, `180 DEG` = 0x60 with row 53; the column is 40 either way); not yet looked at on the unit.
   Text, layout and colours came out right on the unit. With row 52 the bottom screen row showed stale
   memory (a thin bright line): the first visible row is 53 with MADCTL 0x60 and 52 with 0xA0.
 - **Battery** (M5PM1 registers): `PWR_SRC` 0x04 (bit 2 battery present, bit 0 USB power present),
@@ -96,8 +100,24 @@ be told to enter download mode over I2C (`CMD` = 11 in the command register).
   present); that polarity is not confirmed yet. Seen on the unit with USB present and a full
   battery: `4.19V FULL` (USB present, charger not charging).
 
+## Settings kept in flash
+
+The settings menu stores its choices (today the screen rotation) in the first sector of the partition
+table's `nvs` data partition (0x9000 with `espflash`'s default table; `firmware/src/store.rs`). The
+record is eight bytes with a tag, a version and a checksum (`hid-device-core` `settings`); flash that was
+never written, or a record that does not check out, gives the defaults. The firmware uses NVS for nothing
+else, and flashing a new firmware leaves the partition alone (an erase of the whole flash does not).
+Writing erases a sector, which stops the chip for some tens of milliseconds, so it happens only when the
+menu is left, with the device stopped. Not yet checked on a unit that the settings survive a power cycle.
+
 ## USB findings (measured on a unit)
 
+- The USB serial number is the chip's MAC address (12 hex digits). Windows takes a changed serial for a
+  new device and may give it another COM number (COM5 became COM6 after the first flash with it); the
+  `mousevdesk` filter matches by hardware ID and bound again by itself.
+- The keyboard descriptor declares usages up to 0x91 and says "Japan" in its HID country code. With the
+  limit at 0x73, 変換, 無変換 and ひらがな and the JIS `_`, `\` and `|` never got through (the host ignores
+  an undeclared usage); the Logical Maximum above 127 needs the two-byte form.
 - The main firmware enumerates on Windows as CDC + HID keyboard + HID pointer.
 - embassy-usb 0.6 allows 4 interfaces by default (`max-interface-count`); a fifth makes the
   builder panic. A relative mouse added as a separate fifth interface also had an IN endpoint that
@@ -109,12 +129,14 @@ be told to enter download mode over I2C (`CMD` = 11 in the command register).
   without the button. Resetting through RTS from the serial port puts the chip back into download
   mode until the next power cycle without the button.
 
-## To verify on the device before relying on it
+## Checked on the device, and what is still open
 
-1. KEY1 and KEY2 read low when pressed and high otherwise, with USB power only.
-2. The M5PM1 answers at 0x6E and `WDT_CNT` reads 0.
-3. A minimal firmware enumerates as CDC + HID keyboard + HID mouse on the target; this is the
-   biggest risk, because the esp-hal USB OTG driver is only partially supported on the S3.
-4. Which physical button is the power button, and that holding it from the powered-off state
-   enters download mode as described above; whether flashing works over the native USB without
-   a button press once our firmware is running.
+Checked: KEY1 and KEY2 read low when pressed; the M5PM1 answers at 0x6E (the LCD rail comes on through
+it); the firmware enumerates as CDC + HID keyboard + HID pointer on Windows (the biggest risk, because
+the esp-hal USB OTG driver is only partially supported on the S3); the power button and the download
+mode work as described above; with our firmware running, the USB-Serial/JTAG port is gone, so flashing
+needs the download mode (the button).
+
+Still open: `WDT_CNT` reading 0 (not read); the polarity of the charger pin, that is whether `CHARGING`
+is shown at the right time (needs a battery below full with USB connected); the `%` of the battery line
+on the screen after the font fix; the settings menu (rotation looks right, survives unplugging).

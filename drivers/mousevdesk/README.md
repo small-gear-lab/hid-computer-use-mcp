@@ -43,7 +43,10 @@ Test-signing mode cannot be turned on while Secure Boot is on; turn Secure Boot 
 setup first. `install.ps1 -RemoveCert` deletes the test certificate again; `-Remove` leaves it.
 The INF matches Windows 11 and later only (the driver asks for KMDF 1.33).
 
-After installing, unplug and plug the device again. If something goes wrong (the mouse stack
+After installing, unplug and plug the device again. The INF matches the device by its hardware ID
+(VID and PID), not by its serial number, so flashing a firmware that changes the serial number keeps
+the filter (checked: after the serial became the chip's MAC the filter was bound again by itself, the
+service was `Running`, and the node's name still ends in `(virtual desktop)`). If something goes wrong (the mouse stack
 misbehaves), unplug the device: the filter is attached to its device node only, so the machine's
 other mice and the keyboard are unaffected.
 

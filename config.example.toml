@@ -81,8 +81,10 @@ backend = "none"
 
 # Look at a Windows machine with capture.exe, but type and click through the USB HID device
 # (works at the sign-in screen and UAC, and on any operating system). The device's absolute
-# range maps onto the primary monitor unless the target is set up otherwise, so only
-# the primary monitor can be clicked.
+# range maps onto the primary monitor unless the target is set up otherwise (on Windows,
+# drivers/mousevdesk widens it to the whole virtual desktop: then hid_space = "virtual_desktop").
+# Reading the IME state (the ime_state tool) needs a helper on the target, so name it here:
+# ime_command = ["/mnt/c/tools/input.exe", "ime"]
 [profiles.windows-via-hid]
 
 [profiles.windows-via-hid.capture]

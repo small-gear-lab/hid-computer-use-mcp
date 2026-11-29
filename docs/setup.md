@@ -39,6 +39,8 @@ Copy the two `.exe` files somewhere stable, for example `C:\tools\`. From WSL2 t
 /mnt/c/tools/capture.exe --list            # monitors as JSON: index, position, size, primary
 /mnt/c/tools/capture.exe --monitor 0 > shot.png
 /mnt/c/tools/input.exe cursor              # {"x":..,"y":..} in desktop pixels
+/mnt/c/tools/input.exe foreground          # the focused window: pid, executable, title
+/mnt/c/tools/input.exe ime                 # the IME of the focused window: {"open":false,"conversion":9}
 ```
 
 `input.exe move X Y` moves the pointer, and reading it back with `cursor` is a good way to check
@@ -114,7 +116,7 @@ pointer range is mapped onto (`hid_space`).
    [profiles.hid.input]
    backend = "hid_serial"
    port = "COM5"
-   hid_space = "primary"   # what the target maps the device's range onto
+   hid_space = "primary"   # what the target maps the device's range onto ("virtual_desktop" with drivers/mousevdesk)
    layout = "us"           # or "jis": the keyboard layout set on the target
    ```
 
@@ -163,7 +165,7 @@ pointer range is mapped onto (`hid_space`).
    (`{"ime":"on"|"off"|"unknown","conversion":n}`): with a `sendinput` input it runs `input.exe ime` by
    itself; with the USB device as the default input, say where the helper is with `ime_command` in the
    profile (`config.example.toml`). Reading it needs software on the target, because the device that
-   types is only a keyboard; Linux has none yet. In the test window, a click after a key sequence that left the IME on
+   types is only a keyboard; Linux has none yet (#31). In the test window, a click after a key sequence that left the IME on
    was not counted, and after one that left it off it was.
    A key that sets a state is easier to drive than the toggle: `eisu` turned the IME off from on on a unit
    whose Google Japanese Input has 英数 mapped to "disable the IME" (its key settings, per input mode);

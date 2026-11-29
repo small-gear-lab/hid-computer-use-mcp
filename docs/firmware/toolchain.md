@@ -84,9 +84,10 @@ generation problem in the Xtensa LLVM of the fork at that revision, or in how th
 was built); treat it as a reason to keep `build-std` and to test formatting on the device after
 a toolchain change.
 
-**`xtensa-lx-rt`.** `firmware/vendor/xtensa-lx-rt` is a patched copy (see `firmware/vendor/README.md`):
+**Vendored crates.** `firmware/vendor/xtensa-lx-rt` is a patched copy (see `firmware/vendor/README.md`):
 with this fork, `Reset` was emitted out of order and the chip stopped in the ROM's debug exception
-vector before running any of our code.
+vector before running any of our code. `firmware/vendor/embassy-usb` is a copy of 0.6.0 that lets the
+keyboard say which country it is for (the HID country code; the crate fixes it at 0).
 
 ```sh
 cd firmware
@@ -133,6 +134,9 @@ device then appears as a COM port on the Windows side.
    them (the bootloader is an ESP-IDF binary).
 3. With the device connected: `espflash.exe board-info`, then **`espflash.exe read-flash` to keep
    a copy of the factory firmware**, then `espflash.exe flash <elf>`.
+
+The settings the device keeps (the screen rotation) live in the `nvs` partition, which `espflash flash`
+leaves alone; erasing the whole flash, or writing back the factory image, clears them.
 
 Tried on a real M5StickS3, Windows host:
 

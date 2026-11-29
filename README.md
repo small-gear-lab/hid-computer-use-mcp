@@ -4,12 +4,13 @@ An [MCP](https://modelcontextprotocol.io) server that lets an AI model use a com
 person does: look at the screen, move the mouse, click, scroll, type and press keys.
 
 How the screen is captured and how input is delivered are **swappable backends**, so the same
-server can drive the machine it runs on, a Windows machine from WSL2, or (planned) any machine
-through a small USB device that shows up to it as an ordinary keyboard and mouse.
+server can drive the machine it runs on, a Windows machine from WSL2, or any machine through a
+small USB device that shows up to it as an ordinary keyboard and mouse.
 
-> **Status: early.** Screen capture and input on Windows (including from WSL2) work. The host
-> side of the USB HID device exists, but the M5Stick firmware and the Linux/GNOME backends are not
-> written yet; see the
+> **Status: early.** Screen capture and input on Windows (including from WSL2) work, and so does
+> the USB HID device (M5StickS3 firmware in `firmware/`): it has been run on a unit against a
+> Windows machine, on two monitors, with Japanese keyboard keys. The Linux/GNOME helpers are written
+> but have not run on a real session yet, and reading the IME state on Linux is not done; see the
 > [issues](https://github.com/small-gear-lab/hid-computer-use-mcp/issues).
 
 ## Tools
@@ -43,8 +44,8 @@ input is refused, not misdirected, when the chosen input backend cannot reach th
 | | Capture | Input |
 | --- | --- | --- |
 | Windows (also from WSL2) | `capture.exe` (command backend) | `input.exe`, `SendInput` (command backend) |
-| USB HID device | n/a (capture is separate) | `hid_serial`: the host side of the M5Stick (ESP32-S3) keyboard + mouse, protocol in [docs/protocol.md](docs/protocol.md); tested against a simulated device, the firmware is not written yet |
-| Linux / GNOME | planned | planned |
+| USB HID device | n/a (capture is separate) | `hid_serial`: the host side of the M5Stick (ESP32-S3) keyboard + mouse, protocol in [docs/protocol.md](docs/protocol.md); the firmware is in `firmware/` and has been run on a unit |
+| Linux / GNOME | `capture-portal` (Screenshot portal) | `input-portal` (RemoteDesktop portal); both written, not yet run on a real GNOME session (#16, #29) |
 
 `SendInput` reaches every monitor but, like any injected input, not the UAC prompt, the sign-in
 screen or elevated windows. A real HID device reaches those and works on any operating system,
@@ -102,8 +103,13 @@ section; see `config.example.toml` and [docs/architecture.md](docs/architecture.
 | `helper-session` | Backends and server loop for a resident helper (GNOME portals), see [docs/helper-session.md](docs/helper-session.md) |
 | `helper-portal` | `capture-portal` and `input-portal`: the GNOME/Wayland helpers (Screenshot and RemoteDesktop portals), not yet run on a real session |
 | `hid-serial` | The USB HID device: protocol, client, simulated device, `HidInput` backend |
+| `hid-device-core` | The device's logic as a `no_std` state machine (protocol, emergency stop, HID reports, the screen, the settings menu); runs on the chip and in host tests |
 | `capture-windows`, `input-windows` | The Windows helpers `capture.exe` and `input.exe` |
 | `mcp-server` | The MCP server and its configuration |
+
+Outside the workspace: `firmware/` (the M5StickS3 firmware, built with the Xtensa Rust toolchain, see
+[docs/firmware/toolchain.md](docs/firmware/toolchain.md)) and `drivers/mousevdesk/` (a Windows filter
+driver that lets the device's absolute mouse reach every monitor, see its README).
 
 ## Development
 
