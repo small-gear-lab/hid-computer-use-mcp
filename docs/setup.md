@@ -186,13 +186,19 @@ pointer range is mapped onto (`hid_space`).
    A key that sets a state is easier to drive than the toggle: `eisu` turned the IME off from on on a unit
    whose Google Japanese Input has 英数 mapped to "disable the IME" (its key settings, per input mode);
    with other settings or another IME it does something else.
-   **`ime_state` cannot see everywhere**: in the new Windows Notepad (its text box is a `RichEditD2DPT`,
-   which takes its input through TSF only) the classic IME interface that `input.exe ime` asks answered
-   `off` while the IME was on (typing `ka` made a composing か). Three other ways were tried and did not
-   work: the TSF global compartment never changed, the tray indicator is only an image, and the language bar
-   of that thread could not be reached. So for windows of that kind (`plan::ime_unreadable`) the answer is
-   `unknown` with a hint, and the check that works anywhere is to type a letter and look at the result
-   (issue #33). An app of that kind that is not on the list can still read as `off` while the IME is on.
+   **`ime_state` and the new Windows Notepad** (issue #33): its text box (`RichEditD2DPT`) takes its input
+   through TSF only, and the classic IME interface that `input.exe ime` asks answered `off` while the IME
+   was on (typing `ka` made a composing か). The TSF global compartment, the language bar of that thread and
+   the UI Automation text of the tray indicator were tried and give nothing. What works is the picture of the
+   taskbar's input indicator (the `A` / `あ` by the clock), which the system draws from the real state: for
+   windows of that kind (`plan::ime_unreadable`) `input.exe ime` finds the icon with UI Automation, remembers
+   where it is (`%TEMP%\hid-computer-use-ime-indicator.txt`, so that later reads take about as long as the
+   classic one), copies its 16x16 pixels and tells `A` from `あ` by whether the shape is left-right symmetric
+   (`source` in the answer says which way it was read). It needs the indicator to be showing on the primary
+   taskbar, and its button name to be in a known language (Japanese or English); otherwise the answer is
+   `unknown` with a hint, and the check that works anywhere is to type a letter and look. That path has no
+   `conversion`, and a full-width `Ａ` mode reads as off. An app of that kind that is not on the list can still
+   read as `off` while the IME is on.
 
 Where the server runs on a different machine from the target, the serial port has to be reachable
 from the server. From WSL2 that needs `usbipd` (or run the server on Windows); the device itself

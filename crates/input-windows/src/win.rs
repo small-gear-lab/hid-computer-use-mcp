@@ -179,8 +179,11 @@ pub fn foreground() -> Option<Foreground> {
 pub struct Ime {
     /// The IME is on (typing makes Japanese, not Latin letters).
     pub open: bool,
-    /// The IME's conversion mode bits (`IME_CMODE_*`: 0x1 native, 0x2 katakana, 0x8 full shape, ...).
-    pub conversion: u32,
+    /// The IME's conversion mode bits (`IME_CMODE_*`: 0x1 native, 0x2 katakana, 0x8 full shape, ...);
+    /// `None` when the state came from the taskbar indicator, which has no such bits.
+    pub conversion: Option<u32>,
+    /// Where the state came from: "imm" (the classic IME interface) or "indicator" (the taskbar's picture).
+    pub source: &'static str,
 }
 
 /// `WM_IME_CONTROL` requests (`IMC_*`).
@@ -208,7 +211,11 @@ pub fn ime() -> Option<Ime> {
         };
         for window in [hwnd, focus] {
             if !window.is_null() && crate::plan::ime_unreadable(&class_name(window)) {
-                return None;
+                return crate::indicator::open().map(|open| Ime {
+                    open,
+                    conversion: None,
+                    source: "indicator",
+                });
             }
         }
         let ime_window = ImmGetDefaultIMEWnd(hwnd);
@@ -230,7 +237,8 @@ pub fn ime() -> Option<Ime> {
         };
         Some(Ime {
             open: ask(IMC_GETOPENSTATUS)? != 0,
-            conversion: ask(IMC_GETCONVERSIONMODE)? as u32,
+            conversion: Some(ask(IMC_GETCONVERSIONMODE)? as u32),
+            source: "imm",
         })
     }
 }

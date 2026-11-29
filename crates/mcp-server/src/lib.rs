@@ -456,9 +456,11 @@ impl ComputerUse {
     /// `zenkakuhankaku` key only toggles the IME, so what it does depends on the state it finds.
     /// `unknown` means it could not be read (a window without an IME, an app that keeps its own
     /// state); `conversion` is the system's raw conversion mode when it gives one. An error means
-    /// this setup has no way to read it. A window that takes its input through the newer interface
-    /// only (the text box of the new Windows Notepad) is answered with `unknown` and a hint. An app
-    /// of that kind that is not recognised can still read as `off` while the IME is on, so when it
+    /// this setup has no way to read it. For a window that takes its input through the newer
+    /// interface only (the text box of the new Windows Notepad) the state is read from the taskbar's
+    /// input indicator (`A` or `あ`), which has to be showing on the primary taskbar, and there is no
+    /// `conversion`; if the indicator cannot be read the answer is `unknown` with a hint. An app of
+    /// that kind that is not recognised can still read as `off` while the IME is on, so when it
     /// matters, type a letter and look (`zoom`): a Japanese IME turns `ka` into か.
     #[tool(annotations(read_only_hint = true))]
     async fn ime_state(&self) -> CallToolResult {

@@ -9,6 +9,8 @@
 // only runs the tests) would report it as unused.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+#[cfg(windows)]
+mod indicator;
 mod plan;
 #[cfg(windows)]
 mod win;
@@ -144,7 +146,9 @@ fn run(command: Command) -> Result<(), String> {
         }
         None if matches!(command_kind, Kind::Ime) => {
             let json = match win::ime() {
-                Some(i) => serde_json::json!({"open": i.open, "conversion": i.conversion}),
+                Some(i) => {
+                    serde_json::json!({"open": i.open, "conversion": i.conversion, "source": i.source})
+                }
                 None => serde_json::Value::Null,
             };
             println!("{json}");

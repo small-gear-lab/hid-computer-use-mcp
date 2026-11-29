@@ -237,6 +237,56 @@ pub fn ime_unreadable(class: &str) -> bool {
     TSF_ONLY_CLASSES.contains(&class)
 }
 
+/// What the tray input indicator shows, from a grey-scale copy of its icon (`width` x `height`, row by
+/// row): `Some(true)` for a kana such as `あ` (the IME is on), `Some(false)` for a Latin `A` (off), `None`
+/// when it is neither (nothing there, a solid block, a shape that is in between).
+///
+/// Measured on the unit (16x16 icons): the off icon `A` has 28-42 ink pixels, is 8 wide and is left-right
+/// symmetric (0.94-1.00 of its ink has a mirror image about its own centre); the on icon `あ` has 47-61,
+/// is 10-11 wide and is not (0.60-0.64). The thresholds sit between with a margin, and everything
+/// is relative to the icon's size, so it does not depend on the theme (the background level is that of the
+/// picture's outer ring) and scales with the display scaling.
+pub fn indicator_state(gray: &[u8], width: usize, height: usize) -> Option<bool> {
+    let area = width * height;
+    if area == 0 || gray.len() != area {
+        return None;
+    }
+    // the background is what the outer ring of the picture shows (an icon has a margin all round); the
+    // median of the whole picture would swap background and ink for a picture that is mostly ink
+    let mut ring: Vec<u8> = (0..area)
+        .filter(|i| {
+            let (x, y) = (i % width, i / width);
+            x == 0 || y == 0 || x == width - 1 || y == height - 1
+        })
+        .map(|i| gray[i])
+        .collect();
+    ring.sort_unstable();
+    let background = ring[ring.len() / 2];
+    let ink: Vec<bool> = gray.iter().map(|g| g.abs_diff(background) > 60).collect();
+    let count = ink.iter().filter(|i| **i).count();
+    // no ink, or hardly any: nothing is drawn there; more than 40 % of the icon (the two icons measured
+    // are 11-24 %): a block, not a letter
+    if count * 25 < area || count * 100 > area * 40 {
+        return None;
+    }
+    let columns = |x: usize| (0..height).any(|y| ink[y * width + x]);
+    let first = (0..width).find(|x| columns(*x))?;
+    let last = (0..width).rev().find(|x| columns(*x))?;
+    let span = last - first + 1;
+    let mirrored = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .filter(|(x, y)| ink[y * width + x] && ink[y * width + (first + last - x)])
+        .count();
+    let symmetry = mirrored as f64 / count as f64;
+    if symmetry >= 0.88 {
+        Some(false)
+    } else if symmetry <= 0.75 && span * 16 >= width * 10 {
+        Some(true)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -417,5 +467,128 @@ mod tests {
         assert!(!ime_unreadable("WindowsForms10.EDIT.app.0.141b42a_r6_ad1"));
         assert!(!ime_unreadable("Notepad"));
         assert!(!ime_unreadable(""));
+    }
+
+    // The two icons as measured on the unit: `#` is a pixel that differs clearly from the background,
+    // `+` a faint one, `.` the background.
+    const KANA_ON: [&str; 16] = [
+        "................",
+        "................",
+        "......++........",
+        "......##.++#....",
+        "...#########....",
+        "......#...#.....",
+        "......#####+....",
+        ".....##+.####...",
+        "....#+#.+#..#...",
+        "...#+.#+#+..#+..",
+        "...#..###...#...",
+        "...#+###...##...",
+        "...#####.###....",
+        ".........#......",
+        "................",
+        "................",
+    ];
+    const LATIN_OFF: [&str; 16] = [
+        "................",
+        "................",
+        ".......##.......",
+        "......+##.......",
+        "......####......",
+        "......####......",
+        "......#.+#......",
+        ".....##..#+.....",
+        ".....##++##.....",
+        ".....######.....",
+        "....##....#+....",
+        "....##....##....",
+        "....#+....+#....",
+        "................",
+        "................",
+        "................",
+    ];
+
+    /// Grey levels for a picture: a dark background and light ink, or the other way round.
+    fn picture(rows: &[&str], light_ink: bool) -> Vec<u8> {
+        let (background, faint, ink) = if light_ink {
+            (40u8, 100u8, 255u8)
+        } else {
+            (230u8, 170u8, 20u8)
+        };
+        rows.iter()
+            .flat_map(|row| {
+                row.chars().map(move |c| match c {
+                    '#' => ink,
+                    '+' => faint,
+                    _ => background,
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_two_measured_icons_are_told_apart() {
+        for light_ink in [true, false] {
+            assert_eq!(
+                indicator_state(&picture(&KANA_ON, light_ink), 16, 16),
+                Some(true),
+                "あ, light ink {light_ink}"
+            );
+            assert_eq!(
+                indicator_state(&picture(&LATIN_OFF, light_ink), 16, 16),
+                Some(false),
+                "A, light ink {light_ink}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_shifted_icon_reads_the_same() {
+        // the icon one pixel to the right and one down: its symmetry is about its own centre
+        let shift = |rows: &[&str; 16]| -> Vec<String> {
+            let mut out = vec![".".repeat(16)];
+            out.extend(rows.iter().take(15).map(|r| format!(".{}", &r[..15])));
+            out
+        };
+        let on = shift(&KANA_ON);
+        let off = shift(&LATIN_OFF);
+        let on: Vec<&str> = on.iter().map(String::as_str).collect();
+        let off: Vec<&str> = off.iter().map(String::as_str).collect();
+        assert_eq!(indicator_state(&picture(&on, true), 16, 16), Some(true));
+        assert_eq!(indicator_state(&picture(&off, true), 16, 16), Some(false));
+    }
+
+    #[test]
+    fn nothing_that_looks_like_a_letter_is_no_answer() {
+        // nothing drawn, a solid block, a faint smudge, and a picture of the wrong size
+        assert_eq!(indicator_state(&[40; 256], 16, 16), None);
+        assert_eq!(indicator_state(&[255; 256], 16, 16), None);
+        let mut smudge = vec![40u8; 256];
+        smudge[100] = 255;
+        smudge[101] = 255;
+        assert_eq!(indicator_state(&smudge, 16, 16), None);
+        let mut block = vec![40u8; 256];
+        for y in 2..14 {
+            for x in 1..15 {
+                block[y * 16 + x] = 255;
+            }
+        }
+        assert_eq!(indicator_state(&block, 16, 16), None);
+        assert_eq!(indicator_state(&[40; 255], 16, 16), None);
+        assert_eq!(indicator_state(&[], 0, 0), None);
+    }
+
+    #[test]
+    fn a_bigger_icon_at_a_higher_display_scaling_reads_the_same() {
+        // every pixel doubled: 32x32, as at 200 % scaling
+        let double = |rows: &[&str; 16]| -> Vec<u8> {
+            let small = picture(rows, true);
+            (0..32)
+                .flat_map(|y| (0..32).map(move |x| (x, y)))
+                .map(|(x, y)| small[(y / 2) * 16 + x / 2])
+                .collect()
+        };
+        assert_eq!(indicator_state(&double(&KANA_ON), 32, 32), Some(true));
+        assert_eq!(indicator_state(&double(&LATIN_OFF), 32, 32), Some(false));
     }
 }
