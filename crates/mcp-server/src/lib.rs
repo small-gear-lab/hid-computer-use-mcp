@@ -456,7 +456,9 @@ impl ComputerUse {
     /// `zenkakuhankaku` key only toggles the IME, so what it does depends on the state it finds.
     /// `unknown` means it could not be read (a window without an IME, an app that keeps its own
     /// state); `conversion` is the system's raw conversion mode when it gives one. An error means
-    /// this setup has no way to read it.
+    /// this setup has no way to read it. It can be wrong: in an app that does not use the classic
+    /// IME interface (the new Windows Notepad was seen) it answers `off` while the IME is on. When
+    /// it matters, type a letter and look (`zoom`): a Japanese IME turns `ka` into か.
     #[tool(annotations(read_only_hint = true))]
     async fn ime_state(&self) -> CallToolResult {
         let Some(source) = self.ime.clone() else {

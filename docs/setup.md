@@ -184,6 +184,10 @@ pointer range is mapped onto (`hid_space`).
    A key that sets a state is easier to drive than the toggle: `eisu` turned the IME off from on on a unit
    whose Google Japanese Input has 英数 mapped to "disable the IME" (its key settings, per input mode);
    with other settings or another IME it does something else.
+   **`ime_state` can be wrong**: in the new Windows Notepad (a WinUI app) it answered `off` while the IME was
+   on (typing `ka` made a composing か); it was right in a plain Win32 window and in Notepad when the IME was
+   off. The reliable check is to type a letter and look at the result (issue #33). The first 半角/全角 after a
+   window gets the focus also did nothing there.
 
 Where the server runs on a different machine from the target, the serial port has to be reachable
 from the server. From WSL2 that needs `usbipd` (or run the server on Windows); the device itself
