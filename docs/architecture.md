@@ -93,6 +93,15 @@ keys (Alt+Y, Esc), because the buttons cannot be seen to be clicked. `allow_wind
 (no focused window can be read, and unknown means refuse), so answering a prompt through a profile
 that has it needs a decision by the person.
 
+A window of an **elevated** process is a different case: Windows drops input that `SendInput` sends to it
+(UIPI) and `SendInput` still reports success, so nothing says it did not arrive (an injected `echo` simply
+never showed up in an administrator PowerShell, while the USB device typed into it). `input.exe` therefore
+looks before it sends: for keys it asks whether the window that has the focus belongs to a process with
+administrator rights, for a mouse button or the wheel whether the window under the pointer does, and if it
+does (and `input.exe` itself is not elevated) it sends nothing and fails with a message that points to the
+USB device. `input.exe foreground` shows the same fact as `elevated`. The check for the pointer is written
+but has not been tried on a unit.
+
 Backends that run a helper program do so **once per operation** (`command-runner` adds timeouts
 and kills hung processes). Measured through WSL2 interop this costs about 0.1 s per call, which
 is fine. Where a permission is asked once per session (the GNOME portals) a **resident helper** is

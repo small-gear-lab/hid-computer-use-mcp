@@ -135,10 +135,15 @@ fn run(command: Command) -> Result<(), String> {
         _ => Kind::Other,
     };
     match events_for(command, &win::virtual_desktop())? {
-        Some(events) => win::send(&events),
+        Some(events) => match win::unreachable_target(&events) {
+            Some(reason) => Err(reason),
+            None => win::send(&events),
+        },
         None if matches!(command_kind, Kind::Foreground) => {
             let json = match win::foreground() {
-                Some(f) => serde_json::json!({"pid": f.pid, "path": f.path, "title": f.title}),
+                Some(f) => {
+                    serde_json::json!({"pid": f.pid, "path": f.path, "title": f.title, "elevated": f.elevated})
+                }
                 None => serde_json::Value::Null,
             };
             println!("{json}");

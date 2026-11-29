@@ -25,6 +25,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SM_YVIRTUALSCREEN, WM_IME_CONTROL,
 };
 
+use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+};
+use windows_sys::Win32::System::Threading::OpenProcessToken;
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, WindowFromPoint, GA_ROOT};
+
 use crate::plan::Event;
 
 /// Makes coordinates physical pixels on every monitor, whatever its scaling.
@@ -150,6 +157,8 @@ pub struct Foreground {
     /// Full path of the executable, `None` if it cannot be read (an elevated process, for example).
     pub path: Option<String>,
     pub title: String,
+    /// The process runs with administrator rights (`None` when that cannot be told).
+    pub elevated: Option<bool>,
 }
 
 /// The foreground window, or `None` when there is none (the lock screen, a switching desktop).
@@ -170,6 +179,7 @@ pub fn foreground() -> Option<Foreground> {
         Some(Foreground {
             pid,
             path: process_path(pid),
+            elevated: process_elevation(pid),
             title,
         })
     }
@@ -262,4 +272,81 @@ fn process_path(pid: u32) -> Option<String> {
         CloseHandle(handle);
         (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
     }
+}
+
+/// Whether a process runs with administrator rights: `Some(true)` or `Some(false)`, `None` when that
+/// cannot be told. A token that cannot be opened because access is denied counts as elevated: only a
+/// process with higher rights than this one (or another user's) keeps its token from being read.
+fn process_elevation(pid: u32) -> Option<bool> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let mut token = std::ptr::null_mut();
+        let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token);
+        let denied = opened == 0 && GetLastError() == ERROR_ACCESS_DENIED;
+        CloseHandle(process);
+        if opened == 0 {
+            return denied.then_some(true);
+        }
+        let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+        let mut length = 0u32;
+        let got = GetTokenInformation(
+            token,
+            TokenElevation,
+            (&mut elevation as *mut TOKEN_ELEVATION).cast(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut length,
+        );
+        CloseHandle(token);
+        (got != 0).then_some(elevation.TokenIsElevated != 0)
+    }
+}
+
+/// Windows drops input that a process sends to a window of a process with higher rights (UIPI), and
+/// `SendInput` does not say so: it reports success. This looks for that case before anything is sent and
+/// returns what to tell the caller, or `None` when the input can go ahead. Keys go to the window that
+/// has the focus; a button or the wheel goes to the window under the pointer.
+pub fn unreachable_target(events: &[Event]) -> Option<String> {
+    if process_elevation(std::process::id()) == Some(true) {
+        return None; // this program has administrator rights itself
+    }
+    let keys = events
+        .iter()
+        .any(|e| matches!(e, Event::Key { .. } | Event::Unicode { .. }));
+    let pointer = events.iter().any(|e| {
+        matches!(
+            e,
+            Event::Button { .. } | Event::WheelVertical(_) | Event::WheelHorizontal(_)
+        )
+    });
+    let advice =
+        "Windows drops input sent from this program to it without an error, so nothing was sent. \
+                  Input from the USB HID device reaches it: choose that input backend (`via`).";
+    if keys {
+        if let Some(window) = foreground() {
+            if window.elevated == Some(true) {
+                return Some(format!(
+                    "the window that has the keyboard focus ({:?}) runs with administrator rights. {advice}",
+                    window.title
+                ));
+            }
+        }
+    }
+    if pointer {
+        let at = cursor().ok()?;
+        let window = unsafe { WindowFromPoint(POINT { x: at.x, y: at.y }) };
+        if !window.is_null() {
+            let top = unsafe { GetAncestor(window, GA_ROOT) };
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(if top.is_null() { window } else { top }, &mut pid) };
+            if process_elevation(pid) == Some(true) {
+                return Some(format!(
+                    "the window under the pointer runs with administrator rights. {advice}"
+                ));
+            }
+        }
+    }
+    None
 }
