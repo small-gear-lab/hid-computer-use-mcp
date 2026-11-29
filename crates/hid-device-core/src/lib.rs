@@ -15,6 +15,7 @@ pub mod report;
 mod reports;
 mod request;
 pub mod settings;
+pub mod watchdog;
 
 use core::fmt::Write;
 

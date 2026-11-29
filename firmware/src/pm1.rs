@@ -46,6 +46,23 @@ pub fn enable_l3b(i2c: &mut I2c<'_, Blocking>) -> bool {
     ok
 }
 
+/// The software watchdog (M5PM1 datasheet, system registers): `WDT_CNT` is a countdown in seconds
+/// that is 0 (off) after power-up, and writing 0xA5 to `WDT_KEY` reloads it. When it runs out the
+/// chip resets the system. Entering the download mode stops it.
+const WDT_CNT: u8 = 0x0A;
+const WDT_KEY: u8 = 0x0B;
+const WDT_FEED: u8 = 0xA5;
+
+/// Starts the watchdog with a countdown of `seconds` (1 to 255). False if the chip did not answer.
+pub fn watchdog_start(i2c: &mut I2c<'_, Blocking>, seconds: u8) -> bool {
+    i2c.write(ADDRESS, &[WDT_CNT, seconds]).is_ok() && watchdog_feed(i2c)
+}
+
+/// Reloads the countdown. False if the chip did not answer.
+pub fn watchdog_feed(i2c: &mut I2c<'_, Blocking>) -> bool {
+    i2c.write(ADDRESS, &[WDT_KEY, WDT_FEED]).is_ok()
+}
+
 fn read(i2c: &mut I2c<'_, Blocking>, register: u8) -> Option<u8> {
     let mut value = [0u8];
     i2c.write_read(ADDRESS, &[register], &mut value).ok()?;

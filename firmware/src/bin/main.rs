@@ -53,6 +53,7 @@ use hid_device_core::report::{
     POINTER_REPORT_MAX, REL_MOUSE_REPORT_ID,
 };
 use hid_device_core::settings::{DEFAULT_BRIGHTNESS, Rotation, Settings};
+use hid_device_core::watchdog::Liveness;
 use hid_device_core::{Device, HidReports, Line, LineReader, Reply};
 use static_cell::StaticCell;
 
@@ -133,6 +134,19 @@ static HOST_CONNECTED: AtomicBool = AtomicBool::new(false);
 /// Requests handled since power-up (for the screen).
 static COMMANDS: AtomicU32 = AtomicU32::new(0);
 
+/// The M5PM1's watchdog resets the device after this many seconds without a feed.
+const WATCHDOG_SECONDS: u8 = 10;
+
+/// Counters that say a task is still going round its loop (`hid_device_core::watchdog`): the screen
+/// task feeds the watchdog only while these keep moving. The serial task's counts only while a host
+/// is connected, because without one it waits for as long as it takes.
+static BUTTON_BEAT: AtomicU32 = AtomicU32::new(0);
+static SERIAL_BEAT: AtomicU32 = AtomicU32::new(0);
+
+fn beat(counter: &AtomicU32) {
+    counter.fetch_add(1, Ordering::Relaxed);
+}
+
 /// The settings menu while it is open (it takes over the buttons and the screen).
 static MENU: BlockingMutex<CriticalSectionRawMutex, Cell<Option<Menu>>> =
     BlockingMutex::new(Cell::new(None));
@@ -203,6 +217,7 @@ async fn play(mut program: Program) {
         return;
     };
     while let Some(step) = program.next_step(STOPPED.load(Ordering::SeqCst)) {
+        beat(&SERIAL_BEAT);
         let taken = match step {
             Step::Keyboard(report) => write_report!("keyboard", writers.keyboard, &report),
             Step::Mouse(report) => {
@@ -218,7 +233,14 @@ async fn play(mut program: Program) {
                 write_report!("relative mouse", writers.pointer, &out[..1 + report.len()])
             }
             Step::Wait(ms) => {
-                Timer::after_millis(ms as u64).await;
+                // In slices, so that a long wait is not taken for a stuck task.
+                let mut left = ms as u64;
+                while left > 0 {
+                    let slice = left.min(1_000);
+                    Timer::after_millis(slice).await;
+                    left -= slice;
+                    beat(&SERIAL_BEAT);
+                }
                 true
             }
         };
@@ -288,10 +310,12 @@ async fn cdc_task(
     loop {
         receiver.wait_connection().await;
         sender.wait_connection().await;
+        beat(&SERIAL_BEAT);
         HOST_CONNECTED.store(true, Ordering::Relaxed);
         let mut lines = LineReader::new();
 
         'connected: loop {
+            beat(&SERIAL_BEAT);
             let event = EVENTS.receive();
             let incoming = receiver.read_packet(&mut packet);
             let idle = Timer::after(Duration::from_secs(1));
@@ -384,6 +408,7 @@ async fn button_task(
     let mut buttons = StopButtons::new();
     let mut gesture = MenuGesture::new();
     loop {
+        beat(&BUTTON_BEAT);
         // Pressed = low (external pull-up, switch to ground).
         let action = buttons.update(key1.is_low(), key2.is_low(), now_ms());
         let (held1, held2) = buttons.held();
@@ -446,7 +471,20 @@ async fn display_task(
     panel.set_brightness(lit);
     let mut shown = Some(first);
     let mut power: Option<Power> = None;
+    let mut liveness = Liveness::<2>::new();
     loop {
+        // The watchdog is fed only while the other tasks are going round; if one is stuck, the
+        // chip resets the device a few seconds later, and the host sees it plugged in anew with
+        // every key and button let go.
+        let marks = [
+            Some(BUTTON_BEAT.load(Ordering::Relaxed)),
+            HOST_CONNECTED
+                .load(Ordering::Relaxed)
+                .then_some(SERIAL_BEAT.load(Ordering::Relaxed)),
+        ];
+        if liveness.alive(now_ms(), marks) {
+            let _fed = pm1::watchdog_feed(&mut i2c);
+        }
         // A failed read keeps the last good one on the screen.
         power = pm1::read_power(&mut i2c).or(power);
         let status = Status {
@@ -603,6 +641,10 @@ async fn main(spawner: Spawner) -> ! {
     let l3b_answered = pm1::enable_l3b(&mut i2c);
     let _ = l3b_answered; // only read by `trace!` under `debug-log`
     trace!("pm1: l3b answered = {}", l3b_answered);
+    // From here the screen task has to feed it; it starts a moment from now.
+    let watchdog_started = pm1::watchdog_start(&mut i2c, WATCHDOG_SECONDS);
+    let _ = watchdog_started; // only read by `trace!` under `debug-log`
+    trace!("pm1: watchdog started = {}", watchdog_started);
 
     // The backlight is driven by PWM: 20 kHz, so that it neither flickers nor sings, 8 bits of duty. It
     // starts off (duty 0); the screen task lights it to the set brightness once the first picture is in.
