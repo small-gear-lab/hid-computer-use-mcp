@@ -91,7 +91,7 @@ be told to enter download mode over I2C (`CMD` = 11 in the command register).
   with the usual offsets for a 135x240 module (column 40, row 52), MADCTL 0xA0 (the picture turned half a
   turn from the usual landscape, 0x60, which is the default because it is easier to read that way on the
   user's desk), colour inversion on. The settings menu switches between the two (`0 DEG` = 0xA0 with row
-  52, `180 DEG` = 0x60 with row 53; the column is 40 either way); not yet looked at on the unit.
+  52, `180 DEG` = 0x60 with row 53; the column is 40 either way); checked on the unit: both look right.
   Text, layout and colours came out right on the unit. With row 52 the bottom screen row showed stale
   memory (a thin bright line): the first visible row is 53 with MADCTL 0x60 and 52 with 0xA0.
 - **Battery** (M5PM1 registers): `PWR_SRC` 0x04 (bit 2 battery present, bit 0 USB power present),
@@ -108,7 +108,7 @@ record is eight bytes with a tag, a version and a checksum (`hid-device-core` `s
 never written, or a record that does not check out, gives the defaults. The firmware uses NVS for nothing
 else, and flashing a new firmware leaves the partition alone (an erase of the whole flash does not).
 Writing erases a sector, which stops the chip for some tens of milliseconds, so it happens only when the
-menu is left, with the device stopped. Not yet checked on a unit that the settings survive a power cycle.
+menu is left, with the device stopped. Checked on a unit: the rotation is still there after unplugging.
 
 ## USB findings (measured on a unit)
 
@@ -135,8 +135,8 @@ Checked: KEY1 and KEY2 read low when pressed; the M5PM1 answers at 0x6E (the LCD
 it); the firmware enumerates as CDC + HID keyboard + HID pointer on Windows (the biggest risk, because
 the esp-hal USB OTG driver is only partially supported on the S3); the power button and the download
 mode work as described above; with our firmware running, the USB-Serial/JTAG port is gone, so flashing
-needs the download mode (the button).
+needs the download mode (the button); on the screen, the battery line with its `%`; the settings menu
+(opening it with both buttons, the rotation, and that it is kept after unplugging).
 
 Still open: `WDT_CNT` reading 0 (not read); the polarity of the charger pin, that is whether `CHARGING`
-is shown at the right time (needs a battery below full with USB connected); the `%` of the battery line
-on the screen after the font fix; the settings menu (rotation looks right, survives unplugging).
+is shown at the right time (needs a battery below full with USB connected).
