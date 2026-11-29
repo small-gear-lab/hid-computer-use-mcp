@@ -84,9 +84,9 @@ const DEVICE: &str = "m5stick-s3";
 
 // A development VID/PID pair (pid.codes test range). Replace before distributing devices.
 const USB_VID: u16 = 0x1209;
+const USB_PID: u16 = 0x0001;
 /// The HID country code of Japan (the keyboard says it is a Japanese one).
 const HID_COUNTRY_JAPAN: u8 = 15;
-const USB_PID: u16 = 0x0001;
 
 type UsbDriver = Driver<'static>;
 type KeyboardWriter = HidWriter<'static, UsbDriver, KEYBOARD_REPORT_LEN>;
@@ -450,8 +450,8 @@ async fn main(spawner: Spawner) -> ! {
             max_packet_size: KEYBOARD_REPORT_LEN as u16,
             hid_subclass: HidSubclass::Boot,
             hid_boot_protocol: HidBootProtocol::Keyboard,
-            // A Japanese keyboard: the layout (JIS) and the keys 半角/全角, 変換, 無変換 and
-            // ひらがな are read from this by hosts that look at the country code.
+            // Says "Japan" to hosts that look at the country code. Which keys get through depends on
+            // the report descriptor (the usages it declares) and on the host's keyboard layout.
             country_code: HID_COUNTRY_JAPAN,
         },
     );

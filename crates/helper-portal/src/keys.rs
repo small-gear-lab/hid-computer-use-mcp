@@ -42,10 +42,13 @@ fn named_code(k: NamedKey) -> u32 {
         NamedKey::PrintScreen => 99,
         NamedKey::Pause => 119,
         NamedKey::Menu => 127,
-        NamedKey::ZenkakuHankaku => 85,   // KEY_ZENKAKUHANKAKU
+        // 半角/全角 is the grave key's position: USB usage 0x35 reaches Linux as KEY_GRAVE (41), and the
+        // Japanese XKB layout makes that Zenkaku_Hankaku (KEY_ZENKAKUHANKAKU, 85, is another key).
+        NamedKey::ZenkakuHankaku => 41,
         NamedKey::Henkan => 92,           // KEY_HENKAN
         NamedKey::Muhenkan => 94,         // KEY_MUHENKAN
         NamedKey::KatakanaHiragana => 93, // KEY_KATAKANAHIRAGANA
+        NamedKey::Eisu => 58,             // KEY_CAPSLOCK (the 英数 key is in its place)
     }
 }
 

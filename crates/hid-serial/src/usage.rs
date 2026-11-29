@@ -44,6 +44,8 @@ fn named_usage(k: NamedKey) -> u8 {
         NamedKey::KatakanaHiragana => 0x88,
         NamedKey::Henkan => 0x8A,
         NamedKey::Muhenkan => 0x8B,
+        // 英数 is the Caps Lock key on a Japanese keyboard: the same usage.
+        NamedKey::Eisu => 0x39,
     }
 }
 
@@ -470,6 +472,7 @@ mod tests {
         assert_eq!(named_usage(NamedKey::KatakanaHiragana), 0x88);
         assert_eq!(named_usage(NamedKey::Henkan), 0x8A);
         assert_eq!(named_usage(NamedKey::Muhenkan), 0x8B);
+        assert_eq!(named_usage(NamedKey::Eisu), named_usage(NamedKey::CapsLock));
     }
 
     #[test]

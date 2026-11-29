@@ -123,6 +123,11 @@ fn the_keyboard_declares_every_usage_the_host_can_send() {
         "printscreen",
         "delete",
         "enter",
+        // the Japanese keyboard's keys: a host ignores a usage the descriptor does not declare
+        "zenkakuhankaku",
+        "henkan",
+        "muhenkan",
+        "katakanahiragana",
     ]
     .iter()
     .map(|k| {
@@ -136,7 +141,66 @@ fn the_keyboard_declares_every_usage_the_host_can_send() {
         highest <= KEYBOARD_MAX_USAGE,
         "usage {highest:#x} is above the declared maximum {KEYBOARD_MAX_USAGE:#x}"
     );
-    assert_eq!(highest, 0x73, "F24 is the highest usage the host sends");
+    assert_eq!(
+        highest, 0x8B,
+        "Muhenkan is the highest usage the host sends"
+    );
+    // and the logical maximum is the two-byte form (a one-byte 0x91 would read as negative)
+    assert!(KEYBOARD_DESCRIPTOR
+        .windows(3)
+        .any(|w| w == [0x26, KEYBOARD_MAX_USAGE, 0x00]));
+}
+
+/// A host ignores a usage the descriptor does not declare, so every key the host library can send
+/// must be inside the declared range: every printable ASCII character on both layouts (the JIS
+/// `_`, `\` and `|` are keys above 0x80, and were once left out), and every named key.
+#[test]
+fn every_character_and_key_the_host_can_send_is_declared() {
+    for layout in [hid_serial::Layout::Us, hid_serial::Layout::Jis] {
+        for c in (0x20u8..0x7F).map(char::from).chain(['\n', '\t']) {
+            if let Some((_, usage)) = hid_serial::usage::char_tap(layout, c) {
+                assert!(
+                    usage <= KEYBOARD_MAX_USAGE,
+                    "{c:?} on {layout:?} is usage {usage:#x}, above the declared {KEYBOARD_MAX_USAGE:#x}"
+                );
+            }
+        }
+        for name in [
+            "enter",
+            "esc",
+            "tab",
+            "space",
+            "backspace",
+            "delete",
+            "insert",
+            "home",
+            "end",
+            "pageup",
+            "pagedown",
+            "up",
+            "down",
+            "left",
+            "right",
+            "capslock",
+            "numlock",
+            "scrolllock",
+            "printscreen",
+            "pause",
+            "menu",
+            "zenkakuhankaku",
+            "henkan",
+            "muhenkan",
+            "katakanahiragana",
+            "eisu",
+        ] {
+            let (_, usage) = hid_serial::usage::combo_tap(layout, &name.parse().unwrap()).unwrap();
+            assert!(usage <= KEYBOARD_MAX_USAGE, "{name} is usage {usage:#x}");
+        }
+    }
+    // the JIS-only keys really are above the old limit of 0x73
+    let (_, backslash_underscore) =
+        hid_serial::usage::char_tap(hid_serial::Layout::Jis, '_').unwrap();
+    assert_eq!(backslash_underscore, 0x87);
 }
 
 #[test]

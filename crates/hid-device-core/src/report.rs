@@ -19,8 +19,11 @@ pub const POINTER_REPORT_MAX: usize = 1 + MOUSE_REPORT_LEN;
 /// The relative mouse's report: buttons, X, Y, wheel.
 pub const REL_MOUSE_REPORT_LEN: usize = 4;
 
-/// The highest keyboard usage the descriptor declares: F24 (0x73).
-pub const KEYBOARD_MAX_USAGE: u8 = 0x73;
+/// The highest keyboard usage the descriptor declares: Lang2 (0x91). That covers F24 (0x73) and the
+/// Japanese keyboard's keys (International1-5, 0x87-0x8B): a host ignores a usage the descriptor
+/// does not declare. It is above 127, so the Logical Maximum below needs the two-byte form (the
+/// one-byte form is signed).
+pub const KEYBOARD_MAX_USAGE: u8 = 0x91;
 
 /// A plain three-button relative mouse with a wheel: the report is buttons (3 bits and padding),
 /// then X, Y and the wheel as signed bytes. It moves the pointer by amounts, not to positions, and
@@ -113,8 +116,9 @@ pub const KEYBOARD_DESCRIPTOR: &[u8] = &[
     0x08, //   Report Size (8)
     0x15,
     0x00, //   Logical Minimum (0)
-    0x25,
-    KEYBOARD_MAX_USAGE, // Logical Maximum
+    0x26,
+    KEYBOARD_MAX_USAGE,
+    0x00, // Logical Maximum (two bytes: the value is above 127)
     0x05,
     0x07, //   Usage Page (Keyboard/Keypad)
     0x19,

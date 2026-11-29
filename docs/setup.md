@@ -98,6 +98,9 @@ pointer range is mapped onto (`hid_space`).
    VID `1209`, PID `0001`: a serial port (COM*n* on Windows, `/dev/ttyACM*` on Linux), a keyboard and
    a mouse. The serial port is where the server talks to it; the keyboard and mouse are what the
    target sees.
+   The device's USB serial number is the chip's own MAC address. After flashing a firmware that
+   changed it (the first versions used a fixed `0001`), Windows sees a new device and may give it a
+   different COM number: look it up in the Device Manager and update `port` in the profile.
 3. **Check the serial port** (nothing is typed or moved by this):
 
    ```sh
@@ -131,15 +134,19 @@ pointer range is mapped onto (`hid_space`).
    characters). Japanese is typed the way a person does it: press the IME keys and type romaji. The
    key names are `zenkakuhankaku` (半角/全角, aliases `zenkaku`, `hankaku`), `henkan` (変換),
    `muhenkan` (無変換), `katakanahiragana` (カタカナ/ひらがな, aliases `hiragana`, `kana`) and `eisu`
-   (英数, the Caps Lock key of a Japanese keyboard), together with `space` and `enter` to convert and
+   (英数, the key in the place of Caps Lock), together with `space` and `enter` to convert and
    confirm. Set `layout = "jis"` in the profile for the symbols. To send Japanese text as such, choose
    a software backend for `type_text` with `via` (`input.exe` sends Unicode).
-   **The target has to treat the device as a Japanese keyboard**, or Windows does not pass 変換, 無変換
-   and ひらがな on (半角/全角 shares the usage of the \` key and arrives either way). On Windows the
-   keyboard type of a USB keyboard comes from `HKLM\SYSTEM\CurrentControlSet\Services\kbdhid\Parameters`
-   (`OverrideKeyboardIdentifier` = `PCAT_106KEY`, `OverrideKeyboardType` = 7, `OverrideKeyboardSubtype`
-   = 2, then restart), the counterpart of the `i8042prt` values that a PS/2 keyboard uses. The real
-   device test checks the keys with `HID_JIS_KEYS=1`.
+   The keyboard descriptor declares these keys (usages up to 0x91; a host ignores a usage the
+   descriptor does not declare, which also dropped the JIS `_`, `\\` and `|` for a while) and says
+   "Japan" in its HID country code. `zenkaku` on a target set to the US layout types a backtick. The
+   software backend (`input.exe`) sends virtual keys for these keys, which is best effort: the device
+   is the reference. If a Windows target does not pass them on although the descriptor declares them,
+   look at its keyboard type: the PS/2 values (`HKLM\SYSTEM\CurrentControlSet\Services\i8042prt\Parameters`:
+   `LayerDriver JPN` = `kbd106.dll`, `OverrideKeyboardIdentifier` = `PCAT_106KEY`,
+   `OverrideKeyboardType` = 7, `OverrideKeyboardSubtype` = 2) are the documented way to say "Japanese
+   106/109-key keyboard", and they apply to every keyboard of that machine. The real device test
+   checks that the keys arrive with `HID_JIS_KEYS=1`.
 
 Where the server runs on a different machine from the target, the serial port has to be reachable
 from the server. From WSL2 that needs `usbipd` (or run the server on Windows); the device itself

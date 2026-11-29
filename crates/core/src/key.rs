@@ -71,6 +71,9 @@ pub enum NamedKey {
     Muhenkan,
     /// The Japanese keyboard's カタカナ/ひらがな key.
     KatakanaHiragana,
+    /// The Japanese keyboard's 英数 key. It sits where Caps Lock is and has the same USB usage; Windows
+    /// tells them apart (英数 is `VK_OEM_ATTN`, Shift with it is Caps Lock).
+    Eisu,
 }
 
 const NAMED_KEYS: &[(&str, NamedKey)] = &[
@@ -99,6 +102,7 @@ const NAMED_KEYS: &[(&str, NamedKey)] = &[
     ("henkan", NamedKey::Henkan),
     ("muhenkan", NamedKey::Muhenkan),
     ("katakanahiragana", NamedKey::KatakanaHiragana),
+    ("eisu", NamedKey::Eisu),
 ];
 
 const ALIASES: &[(&str, &str)] = &[
@@ -117,8 +121,6 @@ const ALIASES: &[(&str, &str)] = &[
     ("hiragana", "katakanahiragana"),
     ("katakana", "katakanahiragana"),
     ("kana", "katakanahiragana"),
-    // The 英数 key sits where Caps Lock is; Shift with it is Caps Lock.
-    ("eisu", "capslock"),
 ];
 
 impl NamedKey {
@@ -304,8 +306,9 @@ mod tests {
         assert_eq!(parse("muhenkan").key, Key::Named(NamedKey::Muhenkan));
         assert_eq!(parse("hiragana"), parse("katakanahiragana"));
         assert_eq!(parse("kana"), parse("katakanahiragana"));
-        // The 英数 key is the Caps Lock key of the Japanese keyboard.
-        assert_eq!(parse("eisu"), parse("capslock"));
+        // 英数 is a key of its own (the same place as Caps Lock, but Windows tells them apart).
+        assert_eq!(parse("eisu").key, Key::Named(NamedKey::Eisu));
+        assert_ne!(parse("eisu"), parse("capslock"));
         // And they come back under their canonical names.
         assert_eq!(parse("hankaku").to_string(), "zenkakuhankaku");
         assert_eq!(parse("shift+henkan").to_string(), "shift+henkan");

@@ -117,6 +117,7 @@ fn named_vk(k: NamedKey) -> (u16, bool) {
         NamedKey::Henkan => (0x1C, false),           // VK_CONVERT
         NamedKey::Muhenkan => (0x1D, false),         // VK_NONCONVERT
         NamedKey::KatakanaHiragana => (0x15, false), // VK_KANA
+        NamedKey::Eisu => (0xF0, false),             // VK_OEM_ATTN
     }
 }
 
