@@ -44,6 +44,14 @@ fn unlimited() -> SafetyPolicy {
     }
 }
 
+/// Unlimited, with the keys that used to be refused by default refused explicitly.
+fn blocking() -> SafetyPolicy {
+    SafetyPolicy {
+        blocked_keys: default_confirm_keys(),
+        ..unlimited()
+    }
+}
+
 fn combo(s: &str) -> KeyCombo {
     s.parse().unwrap()
 }
@@ -66,7 +74,11 @@ fn the_defaults_are_on_and_the_default_keys_parse() {
     let p = SafetyPolicy::default();
     assert_eq!(p.max_per_second, DEFAULT_MAX_PER_SECOND);
     assert_eq!(p.max_per_minute, DEFAULT_MAX_PER_MINUTE);
-    assert_eq!(p.blocked_keys.len(), DEFAULT_BLOCKED_KEYS.len());
+    assert!(
+        p.blocked_keys.is_empty(),
+        "nothing is refused outright by default"
+    );
+    assert_eq!(default_confirm_keys().len(), DEFAULT_CONFIRM_KEYS.len());
     assert!(!p.log_text, "typed text is not logged unless asked");
     assert!(p.log.is_none() && p.stop_file.is_none());
 }
@@ -81,7 +93,7 @@ fn capabilities_are_the_wrapped_backends() {
 
 #[test]
 fn blocked_keys_never_reach_the_backend() {
-    let r = rig(unlimited());
+    let r = rig(blocking());
     for blocked_combo in [
         "ctrl+alt+delete",
         "alt+f4",
@@ -98,7 +110,7 @@ fn blocked_keys_never_reach_the_backend() {
 
 #[test]
 fn aliases_and_modifier_order_do_not_get_around_the_list() {
-    let r = rig(unlimited());
+    let r = rig(blocking());
     // the same combinations written differently: another alias, case, or modifier order
     for same in [
         "win+l",
@@ -131,7 +143,7 @@ fn aliases_and_modifier_order_do_not_get_around_the_list() {
 
 #[test]
 fn only_the_listed_combinations_are_blocked() {
-    let r = rig(unlimited());
+    let r = rig(blocking());
     for fine in [
         "ctrl+c",
         "f4",
@@ -170,6 +182,7 @@ fn a_blocked_key_does_not_count_against_the_rate_limit() {
     let r = rig(SafetyPolicy {
         max_per_second: 1,
         max_per_minute: 0,
+        blocked_keys: vec![combo("alt+f4")],
         ..SafetyPolicy::default()
     });
     assert!(r.safe.key(&combo("alt+f4")).is_err());
@@ -395,6 +408,7 @@ fn refused_operations_are_logged_with_the_reason() {
     let path = dir.path().join("ops.jsonl");
     let r = rig(SafetyPolicy {
         log: Some(path.clone()),
+        blocked_keys: vec![combo("alt+f4")],
         ..unlimited()
     });
     assert!(r.safe.key(&combo("alt+f4")).is_err());
@@ -553,18 +567,18 @@ fn input_is_refused_when_the_log_stops_working() {
 #[test]
 fn keys_parse_with_the_offending_one_named() {
     assert_eq!(
-        parse_keys(&["alt+f4".into(), "ctrl+w".into()])
+        parse_keys("blocked_keys", &["alt+f4".into(), "ctrl+w".into()])
             .unwrap()
             .len(),
         2
     );
-    let err = parse_keys(&["alt+f4".into(), "ctrl+banana".into()]).unwrap_err();
+    let err = parse_keys("blocked_keys", &["alt+f4".into(), "ctrl+banana".into()]).unwrap_err();
     assert!(
         err.contains("ctrl+banana") && err.contains("blocked_keys"),
         "{err}"
     );
     assert_eq!(
-        parse_keys(&["ctrl+c".into()]).unwrap(),
+        parse_keys("blocked_keys", &["ctrl+c".into()]).unwrap(),
         vec![KeyCombo {
             modifiers: vec![Modifier::Ctrl],
             key: Key::Char('c')

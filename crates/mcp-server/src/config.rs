@@ -52,13 +52,26 @@ pub struct SafetyConfig {
     pub max_per_second: Option<u32>,
     /// At most this many operations in any minute; 0 means no limit.
     pub max_per_minute: Option<u32>,
-    /// Key combinations that are refused. Replaces the default list, so `[]` allows all.
+    /// Key combinations that are always refused. Empty by default. Replaces the list, and
+    /// wins over `confirm_keys` for a combination that is in both.
     pub blocked_keys: Option<Vec<String>>,
+    /// Key combinations that run only after a person confirms them through the MCP client.
+    /// A client that cannot be asked gets a refusal. Replaces the default list (`alt+f4`,
+    /// `ctrl+alt+delete`, `meta+l`, `meta+r`, `ctrl+shift+esc`), so `[]` asks about nothing.
+    pub confirm_keys: Option<Vec<String>>,
     /// While this file exists, all input is refused.
     pub stop_file: Option<PathBuf>,
 }
 
 impl SafetyConfig {
+    /// The combinations that need a person's confirmation (the default list unless set).
+    fn confirm_keys(&self) -> Result<Vec<computer_use_core::KeyCombo>, String> {
+        match &self.confirm_keys {
+            Some(keys) => safety::parse_keys("confirm_keys", keys),
+            None => Ok(safety::default_confirm_keys()),
+        }
+    }
+
     fn policy(&self) -> Result<SafetyPolicy, String> {
         let mut policy = SafetyPolicy::default();
         policy.log = self.log.clone();
@@ -66,7 +79,7 @@ impl SafetyConfig {
         policy.max_per_second = self.max_per_second.unwrap_or(policy.max_per_second);
         policy.max_per_minute = self.max_per_minute.unwrap_or(policy.max_per_minute);
         if let Some(keys) = &self.blocked_keys {
-            policy.blocked_keys = safety::parse_keys(keys)?;
+            policy.blocked_keys = safety::parse_keys("blocked_keys", keys)?;
         }
         policy.stop_file = self.stop_file.clone();
         Ok(policy)
@@ -254,19 +267,23 @@ impl Profile {
                 )
             }
         };
+        let policy = self.safety.policy().map_err(|e| format!("safety: {e}"))?;
         let input: Arc<dyn InputBackend> = Arc::new(
-            SafeInput::new(
-                input,
-                self.safety.policy().map_err(|e| format!("safety: {e}"))?,
-                Arc::new(SystemClock::default()),
-            )
-            .map_err(|e| format!("safety: {e}"))?,
+            SafeInput::new(input, policy.clone(), Arc::new(SystemClock::default()))
+                .map_err(|e| format!("safety: {e}"))?,
         );
         let max_long_edge = self.max_long_edge.unwrap_or(DEFAULT_MAX_LONG_EDGE);
         if max_long_edge == 0 {
             return Err("max_long_edge must be at least 1".into());
         }
-        Ok(ComputerUse::new(capture, input).with_max_long_edge(max_long_edge))
+        let confirm_keys = self
+            .safety
+            .confirm_keys()
+            .map_err(|e| format!("safety: {e}"))?;
+        Ok(ComputerUse::new(capture, input)
+            .with_max_long_edge(max_long_edge)
+            .with_confirm_keys(confirm_keys)
+            .with_blocked_keys(policy.blocked_keys))
     }
 }
 

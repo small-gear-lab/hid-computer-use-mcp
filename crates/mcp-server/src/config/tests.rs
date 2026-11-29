@@ -288,7 +288,21 @@ fn the_safety_defaults_are_on() {
     let config = Config::parse(ONE).unwrap();
     let policy = config.profile(None).unwrap().1.safety.policy().unwrap();
     assert_eq!(policy, crate::safety::SafetyPolicy::default());
-    assert_eq!(policy.blocked_keys.len(), 5);
+    assert!(
+        policy.blocked_keys.is_empty(),
+        "nothing is refused outright by default"
+    );
+    assert_eq!(
+        config
+            .profile(None)
+            .unwrap()
+            .1
+            .safety
+            .confirm_keys()
+            .unwrap()
+            .len(),
+        5
+    );
     assert!(policy.max_per_second > 0 && policy.max_per_minute > 0);
 }
 

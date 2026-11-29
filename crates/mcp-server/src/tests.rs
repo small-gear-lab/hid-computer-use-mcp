@@ -803,7 +803,11 @@ async fn guarded_rig(policy: SafetyPolicy) -> Rig {
 
 #[tokio::test]
 async fn a_blocked_key_comes_back_as_a_readable_error_and_sends_nothing() {
-    let rig = guarded_rig(SafetyPolicy::default()).await;
+    let rig = guarded_rig(SafetyPolicy {
+        blocked_keys: vec!["alt+f4".parse().unwrap()],
+        ..SafetyPolicy::default()
+    })
+    .await;
     let result = rig.call("key", json!({"combo": "Alt+F4"})).await;
     assert!(is_error(&result));
     let text = message(&result);
@@ -967,4 +971,273 @@ async fn a_scroll_at_the_limit_goes_through_in_full() {
         Some(&InputEvent::Scroll(0, 200)),
         "the whole amount reaches the backend"
     );
+}
+
+// ---- confirmation through elicitation ------------------------------------------------
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use rmcp::model::{
+    ClientCapabilities, ClientConfig, ElicitRequestParams, ElicitResult, ElicitationAction,
+    ElicitationCapability, FormElicitationCapability,
+};
+use rmcp::service::RequestContext;
+use rmcp::{ClientHandler, ErrorData};
+
+/// What the person at the other end does when the server asks.
+#[derive(Clone, Copy)]
+enum Answer {
+    Approve,
+    AcceptButUntick,
+    Decline,
+    Cancel,
+    Fail,
+}
+
+/// An MCP client that supports elicitation and answers as told, remembering what it was asked.
+struct Asker {
+    answer: Answer,
+    asked: Arc<AtomicUsize>,
+    messages: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl ClientHandler for Asker {
+    fn get_info(&self) -> ClientConfig {
+        let mut elicitation = ElicitationCapability::new();
+        elicitation.form = Some(FormElicitationCapability::default());
+        let capabilities = ClientCapabilities::builder().enable_elicitation().build();
+        let mut config = ClientConfig::default();
+        config.capabilities = capabilities;
+        config.capabilities.elicitation = Some(elicitation);
+        config
+    }
+
+    async fn create_elicitation(
+        &self,
+        request: ElicitRequestParams,
+        _context: RequestContext<RoleClient>,
+    ) -> Result<ElicitResult, ErrorData> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        if let ElicitRequestParams::FormElicitationParams { message, .. } = &request {
+            self.messages.lock().unwrap().push(message.clone());
+        }
+        match self.answer {
+            Answer::Approve => {
+                Ok(ElicitResult::new(ElicitationAction::Accept)
+                    .with_content(json!({"approve": true})))
+            }
+            Answer::AcceptButUntick => Ok(ElicitResult::new(ElicitationAction::Accept)
+                .with_content(json!({"approve": false}))),
+            Answer::Decline => Ok(ElicitResult::new(ElicitationAction::Decline)),
+            Answer::Cancel => Ok(ElicitResult::new(ElicitationAction::Cancel)),
+            Answer::Fail => Err(ErrorData::internal_error("the person walked away", None)),
+        }
+    }
+}
+
+struct Confirmed {
+    client: RunningService<RoleClient, Asker>,
+    input: Arc<MockInput>,
+    asked: Arc<AtomicUsize>,
+    messages: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+fn alt_f4() -> KeyCombo {
+    "alt+f4".parse().unwrap()
+}
+
+async fn confirm_rig(answer: Answer, confirm: Vec<KeyCombo>, blocked: Vec<KeyCombo>) -> Confirmed {
+    use crate::safety::{SafeInput, SafetyPolicy, SystemClock};
+    let mock = Arc::new(MockInput::reaching_all());
+    let blocked_for_server = blocked.clone();
+    let policy = SafetyPolicy {
+        blocked_keys: blocked,
+        max_per_second: 0,
+        max_per_minute: 0,
+        ..SafetyPolicy::default()
+    };
+    let safe = SafeInput::new(mock.clone(), policy, Arc::new(SystemClock::default())).unwrap();
+    let server = ComputerUse::new(
+        Arc::new(MockCapture::new(sample_monitors())),
+        Arc::new(safe),
+    )
+    .with_confirm_keys(confirm)
+    .with_blocked_keys(blocked_for_server);
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    tokio::spawn(async move {
+        server
+            .serve(server_io)
+            .await
+            .unwrap()
+            .waiting()
+            .await
+            .unwrap();
+    });
+    let asked = Arc::new(AtomicUsize::new(0));
+    let messages = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let client = Asker {
+        answer,
+        asked: asked.clone(),
+        messages: messages.clone(),
+    }
+    .serve(client_io)
+    .await
+    .unwrap();
+    Confirmed {
+        client,
+        input: mock,
+        asked,
+        messages,
+    }
+}
+
+impl Confirmed {
+    async fn key(&self, combo: &str) -> CallToolResult {
+        self.client
+            .call_tool(
+                CallToolRequestParams::new("key")
+                    .with_arguments(json!({ "combo": combo }).as_object().unwrap().clone()),
+            )
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn an_approved_key_is_pressed_once_after_the_person_says_yes() {
+    let rig = confirm_rig(Answer::Approve, vec![alt_f4()], vec![]).await;
+    let result = rig.key("alt+f4").await;
+    assert!(!is_error(&result), "{}", message(&result));
+    assert_eq!(rig.asked.load(Ordering::SeqCst), 1, "asked exactly once");
+    assert_eq!(rig.input.events().len(), 1, "and pressed exactly once");
+    let asked = rig.messages.lock().unwrap().clone();
+    assert!(
+        asked[0].contains("alt+f4"),
+        "the person is told which key: {asked:?}"
+    );
+}
+
+#[tokio::test]
+async fn declined_cancelled_unticked_and_failed_answers_all_refuse() {
+    for answer in [
+        Answer::Decline,
+        Answer::Cancel,
+        Answer::AcceptButUntick,
+        Answer::Fail,
+    ] {
+        let rig = confirm_rig(answer, vec![alt_f4()], vec![]).await;
+        let result = rig.key("alt+f4").await;
+        assert!(is_error(&result), "a refused answer must not run the key");
+        assert!(
+            message(&result).contains("alt+f4"),
+            "the model is told which key: {}",
+            message(&result)
+        );
+        assert_eq!(rig.asked.load(Ordering::SeqCst), 1);
+        assert!(
+            rig.input.events().is_empty(),
+            "nothing is pressed without a yes"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_key_that_is_not_on_the_list_is_never_asked_about() {
+    let rig = confirm_rig(Answer::Approve, vec![alt_f4()], vec![]).await;
+    for combo in ["ctrl+c", "enter", "f4", "alt+tab"] {
+        assert!(!is_error(&rig.key(combo).await), "{combo}");
+    }
+    assert_eq!(rig.asked.load(Ordering::SeqCst), 0, "nobody was bothered");
+    assert_eq!(rig.input.events().len(), 4);
+}
+
+#[tokio::test]
+async fn aliases_and_modifier_order_are_asked_about_too() {
+    let rig = confirm_rig(Answer::Decline, vec!["meta+l".parse().unwrap()], vec![]).await;
+    for sneaky in ["win+l", "super+l", "CMD+L"] {
+        assert!(is_error(&rig.key(sneaky).await), "{sneaky}");
+    }
+    assert_eq!(
+        rig.asked.load(Ordering::SeqCst),
+        3,
+        "each one went to the person"
+    );
+    assert!(rig.input.events().is_empty());
+}
+
+#[tokio::test]
+async fn a_client_that_cannot_be_asked_gets_a_refusal_that_says_how_to_change_it() {
+    // the plain `()` client declares no elicitation capability
+    let mock = Arc::new(MockInput::reaching_all());
+    let server = ComputerUse::new(Arc::new(MockCapture::new(sample_monitors())), mock.clone())
+        .with_confirm_keys(vec![alt_f4()]);
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    tokio::spawn(async move {
+        server
+            .serve(server_io)
+            .await
+            .unwrap()
+            .waiting()
+            .await
+            .unwrap();
+    });
+    let client = ().serve(client_io).await.unwrap();
+    let result = client
+        .call_tool(
+            CallToolRequestParams::new("key")
+                .with_arguments(json!({"combo": "alt+f4"}).as_object().unwrap().clone()),
+        )
+        .await
+        .unwrap();
+    assert!(is_error(&result));
+    let text = message(&result);
+    assert!(
+        text.contains("cannot be asked") && text.contains("confirm_keys"),
+        "{text}"
+    );
+    assert!(mock.events().is_empty(), "no way to ask means no key");
+}
+
+#[tokio::test]
+async fn blocked_wins_over_confirm_and_nobody_is_asked() {
+    let rig = confirm_rig(Answer::Approve, vec![alt_f4()], vec![alt_f4()]).await;
+    let result = rig.key("alt+f4").await;
+    assert!(is_error(&result));
+    assert!(
+        message(&result).contains("blocked_keys"),
+        "{}",
+        message(&result)
+    );
+    assert_eq!(
+        rig.asked.load(Ordering::SeqCst),
+        0,
+        "a hard block is not negotiable"
+    );
+    assert!(rig.input.events().is_empty());
+}
+
+#[tokio::test]
+async fn a_bad_request_never_bothers_the_person() {
+    let rig = confirm_rig(Answer::Approve, vec![alt_f4()], vec![]).await;
+    for args in [
+        json!({"combo": "ctrl+banana"}),
+        json!({"combo": "alt+f4", "settle_ms": 99999}),
+    ] {
+        let result = rig
+            .client
+            .call_tool(
+                CallToolRequestParams::new("key").with_arguments(args.as_object().unwrap().clone()),
+            )
+            .await
+            .unwrap();
+        assert!(is_error(&result), "{args}");
+    }
+    assert_eq!(rig.asked.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn an_empty_confirm_list_asks_about_nothing() {
+    let rig = confirm_rig(Answer::Decline, vec![], vec![]).await;
+    assert!(!is_error(&rig.key("alt+f4").await));
+    assert_eq!(rig.asked.load(Ordering::SeqCst), 0);
 }

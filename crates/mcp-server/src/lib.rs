@@ -13,8 +13,12 @@ use computer_use_core::{
 };
 use rmcp::{
     handler::server::wrapper::Parameters,
-    model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
-    tool, tool_handler, tool_router, ServerHandler,
+    model::{
+        CallToolResult, ContentBlock, ElicitRequestParams, ElicitationAction, ElicitationSchema,
+        Implementation, ServerCapabilities, ServerConfig,
+    },
+    service::RequestContext,
+    tool, tool_handler, tool_router, RoleServer, ServerHandler,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -36,6 +40,12 @@ pub struct ComputerUse {
     input: Arc<dyn InputBackend>,
     max_long_edge: u32,
     last_screenshot: Arc<Mutex<Option<ScreenshotMeta>>>,
+    /// Key combinations that run only after a person confirms them (see `confirm_key`).
+    confirm_keys: Arc<Vec<KeyCombo>>,
+    /// Key combinations that are always refused. The backend wrapper (`SafeInput`) refuses
+    /// them too; the server needs the list as well, so that nobody is asked about a key
+    /// that would be refused anyway.
+    blocked_keys: Arc<Vec<KeyCombo>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -70,6 +80,9 @@ pub struct After {
     /// coordinates then refer to it. Defaults to false.
     pub return_screenshot: Option<bool>,
 }
+
+/// How long a person has to answer a confirmation before it counts as a refusal.
+pub const CONFIRM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The most wheel notches one `scroll` call may ask for in each direction. Real scrolling
 /// is a few notches; a larger number is almost certainly a slip of a few digits, and a
@@ -235,7 +248,24 @@ impl ComputerUse {
             input,
             max_long_edge: DEFAULT_MAX_LONG_EDGE,
             last_screenshot: Arc::default(),
+            confirm_keys: Arc::default(),
+            blocked_keys: Arc::default(),
         }
+    }
+
+    /// The combinations the backend wrapper refuses outright. A blocked combination is never
+    /// put to a person, even if it is also on the confirmation list.
+    pub fn with_blocked_keys(mut self, keys: Vec<KeyCombo>) -> Self {
+        self.blocked_keys = Arc::new(keys);
+        self
+    }
+
+    /// Key combinations that need a person's confirmation before they are pressed. The
+    /// confirmation is asked through the MCP client (elicitation); a client that cannot be
+    /// asked, a refusal, a cancellation and a timeout all mean the key is not pressed.
+    pub fn with_confirm_keys(mut self, keys: Vec<KeyCombo>) -> Self {
+        self.confirm_keys = Arc::new(keys);
+        self
     }
 
     /// Changes the longest side of returned screenshots (they are never enlarged).
@@ -306,6 +336,61 @@ impl ComputerUse {
             content.extend(self.grab(monitor)?);
         }
         Ok(content)
+    }
+
+    /// Asks a person whether `combo` may be pressed. `Ok(())` only for a clear yes.
+    async fn confirm_key(
+        &self,
+        ctx: &RequestContext<RoleServer>,
+        combo: &KeyCombo,
+    ) -> Result<(), Error> {
+        let can_ask = ctx
+            .client_capabilities()
+            .is_some_and(|c| c.elicitation.is_some());
+        if !can_ask {
+            return Err(Error::Blocked(format!(
+                "{combo} needs a person's confirmation, but this MCP client cannot be asked \
+                 (it does not support elicitation). Remove it from confirm_keys in the \
+                 profile's safety settings to allow it without asking, or add it to blocked_keys \
+                 to refuse it."
+            )));
+        }
+        let schema = ElicitationSchema::builder()
+            .required_bool_property("approve", |b| {
+                b.description("Tick to let the model press this key combination")
+            })
+            .build()
+            .map_err(|e| Error::Backend(format!("cannot build the confirmation form: {e}")))?;
+        let request = ElicitRequestParams::FormElicitationParams {
+            meta: None,
+            message: format!(
+                "The model wants to press {combo}, which is on the confirmation list. Allow it?"
+            ),
+            requested_schema: schema,
+        };
+        let answer = ctx
+            .peer
+            .create_elicitation_with_timeout(request, Some(CONFIRM_TIMEOUT))
+            .await;
+        match answer {
+            Ok(result)
+                if result.action == ElicitationAction::Accept
+                    && result
+                        .content
+                        .as_ref()
+                        .and_then(|c| c.get("approve"))
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(true) =>
+            {
+                Ok(())
+            }
+            Ok(_) => Err(Error::Blocked(format!(
+                "{combo} was not confirmed by the person, so it was not pressed"
+            ))),
+            Err(e) => Err(Error::Blocked(format!(
+                "{combo} could not be confirmed ({e}), so it was not pressed"
+            ))),
+        }
     }
 
     /// List the monitors: index, name, position and size in desktop pixels, scale factor, primary flag.
@@ -528,12 +613,29 @@ impl ComputerUse {
 
     /// Press a key or key combination, e.g. `enter`, `ctrl+c`, `alt+f4`, `meta+d`.
     #[tool]
-    async fn key(&self, Parameters(p): Parameters<KeyParams>) -> CallToolResult {
+    async fn key(
+        &self,
+        Parameters(p): Parameters<KeyParams>,
+        ctx: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        // Parse and validate first, so a bad request never bothers a person.
+        let combo = match p
+            .after
+            .validate()
+            .and_then(|()| Ok(p.combo.parse::<KeyCombo>()?))
+        {
+            Ok(combo) => combo,
+            Err(e) => return finish(Err(e)),
+        };
+        // Blocked wins: the backend refuses it, and asking first would be a pointless question.
+        if self.confirm_keys.contains(&combo) && !self.blocked_keys.contains(&combo) {
+            if let Err(e) = self.confirm_key(&ctx, &combo).await {
+                return finish(Err(e));
+            }
+        }
         let this = self.clone();
         finish(
             blocking(move || {
-                p.after.validate()?;
-                let combo: KeyCombo = p.combo.parse()?;
                 this.input.key(&combo)?;
                 this.report(&p.after, text(format!("pressed {combo}")))
             })

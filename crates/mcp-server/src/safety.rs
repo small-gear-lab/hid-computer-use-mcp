@@ -15,9 +15,11 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use computer_use_core::{Capabilities, Error, InputBackend, KeyCombo, MouseButton, Point, Result};
 use serde_json::{json, Value};
 
-/// Key combinations refused unless the configuration says otherwise: the ones that end
-/// sessions, close windows without asking, or open a way to run arbitrary commands.
-pub const DEFAULT_BLOCKED_KEYS: &[&str] = &[
+/// Key combinations that need a person's confirmation unless the configuration says otherwise:
+/// the ones that end sessions, close windows without asking, or open a way to run arbitrary
+/// commands. The confirmation itself is asked by the server (it needs the MCP client); a
+/// client that cannot be asked gets a refusal.
+pub const DEFAULT_CONFIRM_KEYS: &[&str] = &[
     "ctrl+alt+delete",
     "alt+f4",
     "meta+l",
@@ -68,6 +70,7 @@ pub struct SafetyPolicy {
     pub max_per_second: u32,
     /// At most this many operations in any minute; 0 means no limit.
     pub max_per_minute: u32,
+    /// Always refused, whatever the client says. Wins over a confirmation.
     pub blocked_keys: Vec<KeyCombo>,
     /// While this file exists, every operation except releasing a button is refused.
     pub stop_file: Option<PathBuf>,
@@ -80,22 +83,29 @@ impl Default for SafetyPolicy {
             log_text: false,
             max_per_second: DEFAULT_MAX_PER_SECOND,
             max_per_minute: DEFAULT_MAX_PER_MINUTE,
-            blocked_keys: DEFAULT_BLOCKED_KEYS
-                .iter()
-                .map(|k| k.parse().expect("the default list is valid"))
-                .collect(),
+            // Nothing is refused outright by default; the risky combinations are confirmed
+            // by a person instead (see DEFAULT_CONFIRM_KEYS).
+            blocked_keys: Vec::new(),
             stop_file: None,
         }
     }
 }
 
-/// Parses key combinations, naming the one that is wrong.
-pub fn parse_keys(keys: &[String]) -> std::result::Result<Vec<KeyCombo>, String> {
+/// Parses key combinations from the setting called `setting`, naming the one that is wrong.
+pub fn parse_keys(setting: &str, keys: &[String]) -> std::result::Result<Vec<KeyCombo>, String> {
     keys.iter()
         .map(|k| {
             k.parse::<KeyCombo>()
-                .map_err(|e| format!("blocked_keys: {k:?}: {e}"))
+                .map_err(|e| format!("{setting}: {k:?}: {e}"))
         })
+        .collect()
+}
+
+/// The default confirmation list, parsed.
+pub fn default_confirm_keys() -> Vec<KeyCombo> {
+    DEFAULT_CONFIRM_KEYS
+        .iter()
+        .map(|k| k.parse().expect("the default list is valid"))
         .collect()
 }
 
