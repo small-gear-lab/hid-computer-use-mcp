@@ -11,7 +11,7 @@ param([switch]$Remove, [switch]$RemoveCert)
 $ErrorActionPreference = 'Stop'
 $subject = 'CN=HID Computer Use test driver'
 
-if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrator')) {
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Run this from an elevated (administrator) PowerShell.'
 }
 
