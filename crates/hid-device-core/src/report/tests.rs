@@ -241,5 +241,5 @@ fn the_two_mice_share_one_interface_and_are_told_apart_by_report_id() {
     );
     // The longest write is the absolute mouse's report with its ID.
     assert_eq!(POINTER_REPORT_MAX, 1 + MOUSE_REPORT_LEN);
-    assert!(POINTER_REPORT_MAX >= 1 + REL_MOUSE_REPORT_LEN);
+    const { assert!(POINTER_REPORT_MAX > REL_MOUSE_REPORT_LEN) };
 }
