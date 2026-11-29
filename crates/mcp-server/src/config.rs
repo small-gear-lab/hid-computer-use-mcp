@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use capture_command::CommandCapture;
-use hid_serial::{HidClient, HidInput};
+use hid_serial::{HidClient, HidInput, Layout};
 use input_command::CommandInput;
 use serde::Deserialize;
 
@@ -103,8 +103,28 @@ pub enum InputConfig {
         port: String,
         /// What the target maps the device's absolute range onto. Defaults to `primary`.
         hid_space: Option<HidSpaceConfig>,
+        /// The keyboard layout the target is set to, `us` (default) or `jis`. It decides which
+        /// key types each symbol, so a wrong choice types the wrong characters.
+        layout: Option<LayoutConfig>,
         timeout_secs: Option<f64>,
     },
+}
+
+/// `"us"` or `"jis"`.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutConfig {
+    Us,
+    Jis,
+}
+
+impl From<LayoutConfig> for Layout {
+    fn from(c: LayoutConfig) -> Self {
+        match c {
+            LayoutConfig::Us => Layout::Us,
+            LayoutConfig::Jis => Layout::Jis,
+        }
+    }
 }
 
 /// `"primary"`, `"virtual_desktop"` or `{ monitor = 1 }`.
@@ -217,6 +237,7 @@ impl Profile {
             InputConfig::HidSerial {
                 port,
                 hid_space,
+                layout,
                 timeout_secs: t,
             } => {
                 if port.is_empty() {
@@ -227,7 +248,10 @@ impl Profile {
                     client = client.timeout(t);
                 }
                 let space = hid_space.map_or(computer_use_core::HidSpace::Primary, Into::into);
-                Arc::new(HidInput::new(client, capture.clone(), space))
+                Arc::new(
+                    HidInput::new(client, capture.clone(), space)
+                        .with_layout(layout.map_or(Layout::Us, Into::into)),
+                )
             }
         };
         let input: Arc<dyn InputBackend> = Arc::new(

@@ -68,4 +68,7 @@ list_command = ["/mnt/c/tools/capture.exe", "--list"]
 backend = "hid_serial"
 port = "/dev/ttyACM0"
 hid_space = "primary"   # or "virtual_desktop", or { monitor = 1 }
+# The keyboard layout the target is set to: "us" (default) or "jis". It decides which key
+# types each symbol, so a wrong choice types the wrong characters.
+layout = "us"
 timeout_secs = 2

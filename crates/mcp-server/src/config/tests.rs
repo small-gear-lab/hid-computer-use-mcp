@@ -363,3 +363,29 @@ fn a_log_that_cannot_be_opened_is_a_build_error() {
         .unwrap();
     assert!(err.contains("operation log"), "{err}");
 }
+
+#[test]
+fn the_keyboard_layout_is_configurable_and_defaults_to_us() {
+    let build = |extra: &str| {
+        let text = format!(
+            "[profiles.p.capture]\nbackend=\"command\"\ncommand=[\"c\"]\n[profiles.p.input]\nbackend=\"hid_serial\"\nport=\"/dev/ttyACM0\"\n{extra}"
+        );
+        Config::parse(&text).map(|c| c.profile(None).unwrap().1.build())
+    };
+    assert!(build("").unwrap().is_ok(), "no layout: US");
+    assert!(build("layout = \"us\"").unwrap().is_ok());
+    assert!(build("layout = \"jis\"").unwrap().is_ok());
+    assert!(
+        build("layout = \"dvorak\"").is_err(),
+        "an unknown layout is an error"
+    );
+    assert!(build("layuot = \"jis\"").is_err(), "a typo is an error");
+    assert_eq!(
+        hid_serial::Layout::from(LayoutConfig::Jis),
+        hid_serial::Layout::Jis
+    );
+    assert_eq!(
+        hid_serial::Layout::from(LayoutConfig::Us),
+        hid_serial::Layout::Us
+    );
+}
