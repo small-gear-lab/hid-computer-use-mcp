@@ -22,6 +22,7 @@ use serde::Deserialize;
 pub mod config;
 mod no_input;
 mod resize;
+pub mod safety;
 
 pub use no_input::NoInput;
 
