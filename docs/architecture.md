@@ -110,9 +110,16 @@ every profile gets it, on by default:
   contain passwords.
 - **Rate limits**: at most `max_per_second` (20) and `max_per_minute` (600) operations. A refused
   operation is reported, never queued, and does not use up quota.
-- **Blocked key combinations**: `ctrl+alt+delete`, `alt+f4`, `meta+l`, `meta+r` and
-  `ctrl+shift+esc` by default. Matching is exact, after aliases and modifier order are
-  normalised (`win+l`, `super+l` and `CMD+L` are all `meta+l`); `blocked_keys` replaces the list.
+- **Key combinations, in three tiers**: *blocked* (always refused, never put to anyone), *confirm*
+  (a person is asked first) and everything else (allowed). By default `ctrl+alt+delete`, `alt+f4`,
+  `meta+l`, `meta+r` and `ctrl+shift+esc` need confirmation and nothing is blocked outright. Matching
+  is exact after aliases and modifier order are normalised (`win+l`, `super+l` and `CMD+L` are all
+  `meta+l`). A combination in both lists is blocked; each setting replaces its default list.
+- **Confirmation** is asked by the server through the MCP client (elicitation: a form with one
+  checkbox that names the combination), not by `SafeInput`, because it needs the client connection.
+  Only a clear yes runs the key, once. A decline, a cancel, an unticked box, a timeout (60 s) and an
+  error all refuse it, and **a client that does not support elicitation gets a refusal** that says
+  how to change the setting, never a silent pass.
 - **Stop file**: while the `stop_file` exists, all input is refused. Creating a file is the
   quickest way to stop the model from outside; the USB device has its own button for the same
   purpose ([protocol.md](protocol.md)).

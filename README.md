@@ -86,8 +86,9 @@ This gives a model control of a real machine. Run it only on machines and accoun
 is acceptable, prefer a `look-only` profile until you trust the setup, and watch what it does.
 
 Every profile has safeguards that are on by default: an operation log (optional file), rate
-limits, a list of blocked key combinations (`alt+f4`, `ctrl+alt+delete`, `meta+l`, ...) and a
-stop file that halts all input while it exists. They are configured in the profile's `safety`
+limits, key combinations that need a person's confirmation (`alt+f4`, `ctrl+alt+delete`,
+`meta+l`, ...; asked through the MCP client) or are always refused, and a stop file that halts all
+input while it exists. They are configured in the profile's `safety`
 section; see `config.example.toml` and [docs/architecture.md](docs/architecture.md#safeguards).
 
 ## Layout

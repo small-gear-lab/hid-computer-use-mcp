@@ -35,9 +35,14 @@ log_text = false
 # Operation limits (0 = no limit). A refused operation is reported, never queued.
 max_per_second = 20
 max_per_minute = 600
-# Key combinations that are refused. Setting this REPLACES the default list, so [] allows
-# everything. The default list is the one below.
-blocked_keys = ["ctrl+alt+delete", "alt+f4", "meta+l", "meta+r", "ctrl+shift+esc"]
+# Key combinations that need a person's confirmation before they are pressed. The MCP client is
+# asked (elicitation); a decline, a cancel, a timeout or a client that cannot be asked all mean
+# the key is not pressed. Setting this REPLACES the default list, which is the one below; [] asks
+# about nothing.
+confirm_keys = ["ctrl+alt+delete", "alt+f4", "meta+l", "meta+r", "ctrl+shift+esc"]
+# Key combinations that are always refused, without asking. Empty by default. A combination that
+# is in both lists is refused.
+blocked_keys = []
 # While this file exists, all input is refused (releasing a mouse button still works). Create
 # it to stop the model at once, delete it to resume.
 stop_file = "/tmp/hid-computer-use-mcp.stop"
