@@ -53,6 +53,18 @@ the device is plugged in.
 
 ## Verify
 
-With the driver installed, an absolute move to the far right of the device's range should land on
-the right edge of the virtual desktop (the secondary monitor), not on the primary's right edge. See
-#27 for the measurements this is compared against.
+With the driver installed and `hid_space = "virtual_desktop"`, a position on any monitor is reached
+exactly, and the pointer can go back and forth between monitors. The ignored test
+`crates/mcp-server/tests/real_virtual_desktop.rs` checks it on a real device (centre and corners of
+every monitor, alternating between them; moves only):
+
+```powershell
+$env:HID_SERIAL_PORT='COM5'; $env:INPUT_EXE='...\input.exe'; $env:CAPTURE_EXE='...\capture.exe'
+cargo test -p computer-use-mcp --test real_virtual_desktop -- --ignored --nocapture
+```
+
+Measured on a primary 1920x1080 plus a secondary of 3840x2160 at 125% scaling: every point was off
+by 0 px. No scale factor is needed in the conversion: the monitor rectangles that `capture --list`
+reports have physical sizes, and the virtual desktop made of them is the range Windows spreads the
+device's 0..32767 over. Only a program that reads the pointer with a DPI-unaware API sees positions
+squeezed by the scaling, which is not a problem of the driver.
