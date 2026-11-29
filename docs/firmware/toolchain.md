@@ -61,9 +61,32 @@ permission check before building anything. `llvm.link-jobs=2` keeps memory in ch
 linking LLVM. The build is resumable: run `x.py install` again after an interruption.
 
 The result is a toolchain with `rustc`, `cargo` and `rust-std` for the host and for
-`xtensa-esp32s3-none-elf`, so the firmware builds without `-Zbuild-std`.
+`xtensa-esp32s3-none-elf`. The firmware nevertheless builds `core` itself (section 3).
 
 ## 3. Build the firmware
+
+**Library source.** `firmware/.cargo/config.toml` sets `build-std = ["core"]`, so cargo needs the
+library source in the toolchain. Link the fork's checkout there once:
+
+```sh
+SR=$(rustc +esp --print sysroot)
+mkdir -p "$SR/lib/rustlib/src/rust"
+ln -sfn <checkout of esp-rs/rust>/library "$SR/lib/rustlib/src/rust/library"
+```
+
+Why not the `core` that the toolchain ships: the one produced by this build formats integers
+wrongly. Measured on the device (a probe that records what `write!` hands to its `Write`):
+a negative number's digits come with a length that is a stack address, `{:x}` of `0xbeef` is one
+byte short, and `{:?}` of a `u32` has an address as its length. A line such as
+`{"id":1,...}` was cut off at the number, so the device never completed an answer. With `core`
+built with the firmware's own profile all of these are right. The cause was not isolated (a code
+generation problem in the Xtensa LLVM of the fork at that revision, or in how the shipped `core`
+was built); treat it as a reason to keep `build-std` and to test formatting on the device after
+a toolchain change.
+
+**`xtensa-lx-rt`.** `firmware/vendor/xtensa-lx-rt` is a patched copy (see `firmware/vendor/README.md`):
+with this fork, `Reset` was emitted out of order and the chip stopped in the ROM's debug exception
+vector before running any of our code.
 
 ```sh
 cd firmware
@@ -79,6 +102,16 @@ present and skips it otherwise (CI does not have them). The `esp` toolchain has 
 formatting uses stable rustfmt (`cargo +stable fmt`).
 
 ## 4. Flashing
+
+Two behaviours of the board that cost time:
+
+- After the power button was used to enter the download mode, the chip **stays** in it: a reset by
+  `espflash` (or the DTR/RTS lines) boots into the download mode again (`boot:0x0
+  DOWNLOAD(USB/UART0)` in the ROM output). Unplug the cable and plug it in **without** touching
+  the button to boot the flashed firmware.
+- When the firmware is running normally and still shows the USB-Serial/JTAG port (303A:1001), flashing
+  works without any button. Once the firmware owns the USB pins (VID 1209) that port is gone, and the
+  download mode has to be entered by hand.
 
 Flashing is done with [`espflash`](https://github.com/esp-rs/espflash). When the firmware is
 built in WSL2, the simplest route needs no USB passthrough (and so no `usbipd` and no

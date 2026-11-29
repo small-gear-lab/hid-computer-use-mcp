@@ -7,5 +7,10 @@ rustflags = [
 ]
 target = "xtensa-esp32s3-none-elf"
 
-# No build-std: the esp toolchain (built from esp-rs/rust, see docs/firmware/toolchain.md) ships
-# the standard library for the target.
+# `core` is built here, with this crate's profile, and not taken from the toolchain: the `core`
+# that our own build of esp-rs/rust ships (docs/firmware/toolchain.md) formats integers wrongly
+# (the length of the digits comes out as an address or one too short), which cut every answer of
+# the device off after `{"id":`. It needs the library source in the toolchain; see the
+# "Library source" step in docs/firmware/toolchain.md.
+[unstable]
+build-std = ["core"]
