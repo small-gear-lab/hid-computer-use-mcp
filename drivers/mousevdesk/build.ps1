@@ -25,7 +25,7 @@ New-Item -ItemType Directory -Force $out | Out-Null
 $inc = @("$kits\Include\$ver\km", "$kits\Include\$ver\km\crt", "$kits\Include\$ver\shared", "$kits\Include\wdf\kmdf\$kmdf")
 $lib = @("$kits\Lib\$ver\km\x64", "$kits\Lib\wdf\kmdf\x64\$kmdf")
 
-$clArgs = @('/nologo', '/c', '/kernel', '/W4', '/WX', '/wd4324', '/GS-', '/Gz', '/Zi', '/O2', '/Zp8',
+$clArgs = @('/nologo', '/c', '/kernel', '/W4', '/WX', '/wd4324', '/Gz', '/Zi', '/O2', '/Zp8',
     '/D_AMD64_', '/DAMD64', '/D_WIN64', '/DNTDDI_VERSION=0x0A000000', '/D_WIN32_WINNT=0x0A00', '/DWINVER=0x0A00',
     '/DKMDF_VERSION_MAJOR=1', "/DKMDF_VERSION_MINOR=$($kmdf.Split('.')[1])", '/DPOOL_NX_OPTIN=1')
 $clArgs += $inc | ForEach-Object { "/I$_" }
@@ -34,7 +34,7 @@ $clArgs += @("/Fo$out\mousevdesk.obj", "/Fd$out\mousevdesk.pdb", "$here\mousevde
 if ($LASTEXITCODE) { throw 'compile failed' }
 
 $linkArgs = @('/nologo', '/DRIVER', '/SUBSYSTEM:NATIVE', '/ENTRY:FxDriverEntry', '/NODEFAULTLIB', '/RELEASE',
-    '/NXCOMPAT', '/DYNAMICBASE', '/INTEGRITYCHECK', '/MERGE:_TEXT=.text', '/MERGE:_PAGE=PAGE', '/DEBUG',
+    '/NXCOMPAT', '/DYNAMICBASE', '/MERGE:_TEXT=.text', '/MERGE:_PAGE=PAGE', '/DEBUG',
     "/OUT:$out\mousevdesk.sys", "/PDB:$out\mousevdesk.pdb")
 $linkArgs += $lib | ForEach-Object { "/LIBPATH:$_" }
 $linkArgs += @("$out\mousevdesk.obj", 'ntoskrnl.lib', 'hal.lib', 'wmilib.lib', 'BufferOverflowFastFailK.lib',

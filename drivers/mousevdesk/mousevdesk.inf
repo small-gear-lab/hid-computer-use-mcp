@@ -7,7 +7,7 @@ Class       = Mouse
 ClassGuid   = {4D36E96F-E325-11CE-BFC1-08002BE10318}
 Provider    = %ProviderName%
 CatalogFile = mousevdesk.cat
-DriverVer   = 11/29/2026,1.0.0.0
+DriverVer   = 11/28/2026,1.0.0.0
 PnpLockdown = 1
 
 [DestinationDirs]
@@ -20,9 +20,11 @@ DefaultDestDir = 13
 mousevdesk.sys = 1
 
 [Manufacturer]
-%MfgName% = Standard,NTamd64
+; Windows 11 and later only (build 22000): the driver asks for KMDF 1.33, which older Windows does
+; not have, and an INF that matched there would stop the mouse from starting at all.
+%MfgName% = Standard,NTamd64.10.0...22000
 
-[Standard.NTamd64]
+[Standard.NTamd64.10.0...22000]
 %DeviceDesc% = MouseVdesk, HID\VID_1209&PID_0001&MI_03&COL01
 
 [MouseVdesk.NT]
@@ -39,7 +41,8 @@ Needs   = HID_Mouse_Inst.NT.HW
 AddReg  = MouseVdesk.HW.AddReg
 
 [MouseVdesk.HW.AddReg]
-HKR,,"UpperFilters",0x00010000,"mousevdesk"
+; 0x00010008 = multi-string, appended: filters other drivers registered stay in the list.
+HKR,,"UpperFilters",0x00010008,"mousevdesk"
 
 [MouseVdesk.NT.Services]
 Include    = msmouse.inf

@@ -39,9 +39,17 @@ pwsh -NoProfile -File install.ps1            # sign and install
 pwsh -NoProfile -File install.ps1 -Remove    # uninstall
 ```
 
+Test-signing mode cannot be turned on while Secure Boot is on; turn Secure Boot off in the firmware
+setup first. `install.ps1 -RemoveCert` deletes the test certificate again; `-Remove` leaves it.
+The INF matches Windows 11 and later only (the driver asks for KMDF 1.33).
+
 After installing, unplug and plug the device again. If something goes wrong (the mouse stack
 misbehaves), unplug the device: the filter is attached to its device node only, so the machine's
 other mice and the keyboard are unaffected.
+
+After `-Remove`, plug the device in again and check that the filter is gone from its device node
+(`Get-PnpDeviceProperty -InstanceId <id> -KeyName DEVPKEY_Device_UpperFilters`); run `-Remove` while
+the device is plugged in.
 
 ## Verify
 
