@@ -1,0 +1,67 @@
+; Installs the mousevdesk upper filter on the absolute mouse of the USB HID device
+; (VID_1209 PID_0001, interface 3, first collection) and on nothing else.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Mouse
+ClassGuid   = {4D36E96F-E325-11CE-BFC1-08002BE10318}
+Provider    = %ProviderName%
+CatalogFile = mousevdesk.cat
+DriverVer   = 11/29/2026,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+mousevdesk.sys = 1
+
+[Manufacturer]
+%MfgName% = Standard,NTamd64
+
+[Standard.NTamd64]
+%DeviceDesc% = MouseVdesk, HID\VID_1209&PID_0001&MI_03&COL01
+
+[MouseVdesk.NT]
+Include   = msmouse.inf
+Needs     = HID_Mouse_Inst.NT
+CopyFiles = MouseVdesk.CopyFiles
+
+[MouseVdesk.CopyFiles]
+mousevdesk.sys
+
+[MouseVdesk.NT.HW]
+Include = msmouse.inf
+Needs   = HID_Mouse_Inst.NT.HW
+AddReg  = MouseVdesk.HW.AddReg
+
+[MouseVdesk.HW.AddReg]
+HKR,,"UpperFilters",0x00010000,"mousevdesk"
+
+[MouseVdesk.NT.Services]
+Include    = msmouse.inf
+Needs      = HID_Mouse_Inst.NT.Services
+AddService = mousevdesk,,MouseVdesk.Service
+
+[MouseVdesk.Service]
+DisplayName   = %ServiceName%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\mousevdesk.sys
+
+[MouseVdesk.NT.Wdf]
+KmdfService = mousevdesk, MouseVdesk.Wdf
+
+[MouseVdesk.Wdf]
+KmdfLibraryVersion = 1.33
+
+[Strings]
+ProviderName = "Small Gear Lab"
+MfgName      = "Small Gear Lab"
+DeviceDesc   = "HID Computer Use absolute mouse (virtual desktop)"
+ServiceName  = "HID Computer Use mouse filter"
+DiskName     = "mousevdesk driver"

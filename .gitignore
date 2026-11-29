@@ -1,1 +1,4 @@
 /target
+
+# Driver build output
+drivers/mousevdesk/out/
