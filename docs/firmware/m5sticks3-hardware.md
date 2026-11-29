@@ -85,12 +85,14 @@ be told to enter download mode over I2C (`CMD` = 11 in the command register).
 - **The backlight (GPIO38) is lit when the pin is high.** The schematic shows a PMOS in the path
   (`G38_LCD_BL`), which suggested the opposite; the unit showed it lit on high.
 - The panel is an ST7789 on SPI2 (MOSI 39, SCK 40, CS 41, DC 45, RESET 21), 240x135 in landscape
-  with the usual offsets for a 135x240 module (column 40, row 52), MADCTL 0x60, colour inversion on.
-  Text and layout came out right on the unit (four lines were read from it).
+  with the usual offsets for a 135x240 module (column 40, row 53), MADCTL 0x60, colour inversion on.
+  Text, layout and colours came out right on the unit. With row 52 the bottom screen row showed stale
+  memory (a thin bright line); 53 is the first visible row.
 - **Battery** (M5PM1 registers): `PWR_SRC` 0x04 (bit 2 battery present, bit 0 USB power present),
   `VBAT_L/H` 0x22/0x23 (millivolts), and the charger's status pin on the M5PM1's GPIO0
   (`PYG0_CHG_STAT`), read through `GPIO_IN` 0x12. The firmware takes **low as charging** (with USB
-  present); that polarity is not confirmed yet.
+  present); that polarity is not confirmed yet. Seen on the unit with USB present and a full
+  battery: `4.19V FULL` (USB present, charger not charging).
 
 ## To verify on the device before relying on it
 

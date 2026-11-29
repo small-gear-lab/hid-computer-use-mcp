@@ -54,6 +54,50 @@ pub struct Power {
     pub charging: bool,
 }
 
+/// A single lithium-polymer cell: voltage in units of 10 mV against the charge left, in percent.
+/// A typical resting discharge curve; it is read at load and while charging, so it is only a guide
+/// (it reads high while charging).
+const CURVE: [(u16, u8); 21] = [
+    (420, 100),
+    (415, 95),
+    (411, 90),
+    (408, 85),
+    (402, 80),
+    (398, 75),
+    (395, 70),
+    (391, 65),
+    (387, 60),
+    (385, 55),
+    (384, 50),
+    (382, 45),
+    (380, 40),
+    (379, 35),
+    (377, 30),
+    (375, 25),
+    (373, 20),
+    (371, 15),
+    (369, 10),
+    (361, 5),
+    (327, 0),
+];
+
+/// The charge left in percent for a voltage in units of 10 mV, interpolated between the points of
+/// [`CURVE`] and clamped to 0..=100.
+pub fn percent(battery_cv: u16) -> u8 {
+    if battery_cv >= CURVE[0].0 {
+        return 100;
+    }
+    for pair in CURVE.windows(2) {
+        let ((high_v, high_p), (low_v, low_p)) = (pair[0], pair[1]);
+        if battery_cv >= low_v {
+            let span = (high_v - low_v) as u32;
+            let into = (battery_cv - low_v) as u32;
+            return (low_p as u32 + (high_p - low_p) as u32 * into / span) as u8;
+        }
+    }
+    0
+}
+
 impl Power {
     fn text(&self) -> String<20> {
         let mut out = String::<20>::new();
@@ -66,11 +110,12 @@ impl Power {
         } else if self.usb {
             "FULL"
         } else {
-            "ON BATTERY"
+            "BATTERY"
         };
         let _ = write!(
             out,
-            "{}.{:02}V {}",
+            "{}% {}.{:02}V {}",
+            percent(self.battery_cv),
             self.battery_cv / 100,
             self.battery_cv % 100,
             state
@@ -327,25 +372,37 @@ mod tests {
     fn the_battery_line_says_what_the_chip_says() {
         let text = |s: Status| s.lines()[4].0.clone();
         assert_eq!(text(Status::default()).as_str(), "BAT: ...");
-        assert_eq!(
-            text(power(true, true, true, 395)).as_str(),
-            "3.95V CHARGING"
-        );
-        assert_eq!(text(power(true, true, false, 420)).as_str(), "4.20V FULL");
-        assert_eq!(
-            text(power(true, false, false, 371)).as_str(),
-            "3.71V ON BATTERY"
-        );
-        assert_eq!(
-            text(power(true, false, false, 305)).as_str(),
-            "3.05V ON BATTERY"
-        );
-        assert_eq!(text(power(false, true, false, 0)).as_str(), "BAT: NONE");
-        // The widest text still fits the 20 characters of a line.
-        assert_eq!(
-            text(power(true, true, true, 999)).as_str(),
-            "9.99V CHARGING"
-        );
+        let cases = [
+            (power(true, true, true, 395), "70% 3.95V CHARGING"),
+            (power(true, true, false, 420), "100% 4.20V FULL"),
+            (power(true, false, false, 371), "15% 3.71V BATTERY"),
+            (power(true, false, false, 305), "0% 3.05V BATTERY"),
+            (power(false, true, false, 0), "BAT: NONE"),
+            // The widest text still fits the 20 characters of a line.
+            (power(true, true, true, 999), "100% 9.99V CHARGING"),
+        ];
+        for (status, expected) in cases {
+            assert_eq!(text(status).as_str(), expected);
+        }
+    }
+
+    #[test]
+    fn the_percentage_follows_the_curve() {
+        assert_eq!(percent(430), 100);
+        assert_eq!(percent(420), 100);
+        assert_eq!(percent(419), 99);
+        assert_eq!(percent(411), 90);
+        assert_eq!(percent(384), 50);
+        assert_eq!(percent(327), 0);
+        assert_eq!(percent(300), 0);
+        assert_eq!(percent(0), 0);
+        // Never goes up when the voltage goes down.
+        let mut last = 100;
+        for cv in (250..=450).rev() {
+            let p = percent(cv);
+            assert!(p <= last, "{cv}: {p} after {last}");
+            last = p;
+        }
     }
 
     #[test]

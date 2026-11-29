@@ -3,10 +3,10 @@
 //!
 //! Pins (docs/firmware/m5sticks3-hardware.md): MOSI 39, SCK 40, CS 41, DC 45, RESET 21, backlight 38.
 //!
-//! Not verified on a unit yet: the panel's offsets inside the controller's memory (`COLUMN_OFFSET`,
-//! `ROW_OFFSET`), the scan direction (`MADCTL`) and the colour order are the values that are usual
-//! for 135x240 ST7789 modules. If the picture is shifted or mirrored or red looks blue, those
-//! constants are what to change.
+//! Checked on a unit (photo of the screen): the scan direction (`MADCTL`) and the colour order are
+//! right, the text reads correctly. The row offset was first 52 and left the bottom row of the screen
+//! showing stale memory (a thin bright line); the first visible row is 53. If a different unit shows
+//! the picture shifted, `COLUMN_OFFSET` and `ROW_OFFSET` are what to change.
 
 use embassy_time::Timer;
 use esp_hal::Blocking;
@@ -19,7 +19,7 @@ use hid_device_core::display::{self, HEIGHT, PIXELS, Status, WIDTH};
 
 /// Where the 240x135 window starts inside the controller's 320x240 memory, in landscape.
 const COLUMN_OFFSET: u16 = 40;
-const ROW_OFFSET: u16 = 52;
+const ROW_OFFSET: u16 = 53;
 /// Memory access control: rows and columns exchanged (landscape), mirrored in x, RGB order.
 const MADCTL: u8 = 0x60;
 
