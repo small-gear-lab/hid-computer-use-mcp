@@ -771,3 +771,152 @@ async fn the_options_are_in_every_action_schema() {
         );
     }
 }
+
+// ---- safeguards through the server -------------------------------------------------
+
+use crate::safety::{SafeInput, SafetyPolicy, SystemClock};
+
+async fn guarded_rig(policy: SafetyPolicy) -> Rig {
+    let mock = Arc::new(MockInput::reaching_all());
+    let safe = SafeInput::new(mock.clone(), policy, Arc::new(SystemClock::default())).unwrap();
+    let server = ComputerUse::new(
+        Arc::new(MockCapture::new(sample_monitors())),
+        Arc::new(safe),
+    );
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    let running = server.clone();
+    tokio::spawn(async move {
+        running
+            .serve(server_io)
+            .await
+            .unwrap()
+            .waiting()
+            .await
+            .unwrap();
+    });
+    Rig {
+        client: ().serve(client_io).await.unwrap(),
+        input: mock,
+        server,
+    }
+}
+
+#[tokio::test]
+async fn a_blocked_key_comes_back_as_a_readable_error_and_sends_nothing() {
+    let rig = guarded_rig(SafetyPolicy::default()).await;
+    let result = rig.call("key", json!({"combo": "Alt+F4"})).await;
+    assert!(is_error(&result));
+    let text = message(&result);
+    assert!(
+        text.contains("alt+f4") && text.contains("blocked_keys"),
+        "{text}"
+    );
+    assert!(rig.input.events().is_empty());
+
+    // an ordinary key still works through the same server
+    let ok = rig.call("key", json!({"combo": "ctrl+c"})).await;
+    assert!(!is_error(&ok), "{}", message(&ok));
+    assert_eq!(rig.input.events().len(), 1);
+}
+
+#[tokio::test]
+async fn the_rate_limit_is_reported_to_the_model() {
+    let policy = SafetyPolicy {
+        max_per_second: 2,
+        max_per_minute: 0,
+        ..SafetyPolicy::default()
+    };
+    let rig = guarded_rig(policy).await;
+    assert!(!is_error(&rig.call("key", json!({"combo": "a"})).await));
+    assert!(!is_error(&rig.call("key", json!({"combo": "b"})).await));
+    let third = rig.call("key", json!({"combo": "c"})).await;
+    assert!(is_error(&third));
+    assert!(
+        message(&third).contains("per second"),
+        "{}",
+        message(&third)
+    );
+    assert_eq!(rig.input.events().len(), 2);
+}
+
+#[tokio::test]
+async fn the_stop_file_stops_every_input_tool_and_leaves_screenshots_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let stop = dir.path().join("STOP");
+    let policy = SafetyPolicy {
+        stop_file: Some(stop.clone()),
+        max_per_second: 0,
+        max_per_minute: 0,
+        ..SafetyPolicy::default()
+    };
+    let rig = guarded_rig(policy).await;
+    rig.call("screenshot", json!({"monitor": 1})).await;
+    assert!(!is_error(&rig.call("click", json!({"x": 5, "y": 5})).await));
+
+    std::fs::write(&stop, "").unwrap();
+    for (tool, args) in [
+        ("click", json!({"x": 5, "y": 5})),
+        ("mouse_move", json!({"x": 5, "y": 5})),
+        ("key", json!({"combo": "a"})),
+        ("type_text", json!({"text": "a"})),
+        ("scroll", json!({"dy": 1})),
+        (
+            "drag",
+            json!({"from_x": 1, "from_y": 1, "to_x": 9, "to_y": 9}),
+        ),
+    ] {
+        let result = rig.call(tool, args).await;
+        assert!(is_error(&result), "{tool}");
+        assert!(
+            message(&result).contains("stopped"),
+            "{tool}: {}",
+            message(&result)
+        );
+    }
+    // looking is still allowed, so the model can see what is on screen
+    assert!(!is_error(
+        &rig.call("screenshot", json!({"monitor": 1})).await
+    ));
+    assert!(!is_error(&rig.call("list_monitors", json!({})).await));
+
+    std::fs::remove_file(&stop).unwrap();
+    assert!(
+        !is_error(&rig.call("key", json!({"combo": "a"})).await),
+        "resumes when the file is removed"
+    );
+}
+
+#[tokio::test]
+async fn a_drag_that_hits_the_limit_still_lets_go_of_the_button() {
+    // mouse_move + press use the two operations in the second; the move to the end point
+    // is refused, but the release must still be sent
+    let policy = SafetyPolicy {
+        max_per_second: 2,
+        max_per_minute: 0,
+        ..SafetyPolicy::default()
+    };
+    let rig = guarded_rig(policy).await;
+    rig.call("screenshot", json!({"monitor": 1})).await;
+    let result = rig
+        .call(
+            "drag",
+            json!({"from_x": 10, "from_y": 10, "to_x": 200, "to_y": 200}),
+        )
+        .await;
+    assert!(is_error(&result), "the second move is over the limit");
+    let events = rig.input.events();
+    assert_eq!(
+        events.last(),
+        Some(&InputEvent::Button(MouseButton::Left, false)),
+        "the button is released: {events:?}"
+    );
+    let pressed = events
+        .iter()
+        .filter(|e| matches!(e, InputEvent::Button(_, true)))
+        .count();
+    let released = events
+        .iter()
+        .filter(|e| matches!(e, InputEvent::Button(_, false)))
+        .count();
+    assert_eq!(pressed, released, "never left held: {events:?}");
+}

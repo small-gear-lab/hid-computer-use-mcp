@@ -97,6 +97,31 @@ in [protocol.md](protocol.md), and it replays them as HID.
   while the emergency stop is engaged, reconnect on the next call), a simulated device, and the
   `InputBackend`. Typing assumes a US layout on the target and supports printable ASCII.
 
+## Safeguards
+
+A model controlling a real machine needs limits. `SafeInput` wraps any `InputBackend` (so the
+HID device and `SendInput` get exactly the same protection, and it is tested with mocks) and
+every profile gets it, on by default:
+
+- **Operation log**: one JSON line per operation, refused ones included (`ts_ms`, `op`,
+  `detail`, `result`). The log line is written *before* the operation, so one that hangs is
+  still on record, and if the log cannot be written the operation is refused rather than done
+  unlogged. The text given to `type_text` is not logged unless `log_text` is set, because it can
+  contain passwords.
+- **Rate limits**: at most `max_per_second` (20) and `max_per_minute` (600) operations. A refused
+  operation is reported, never queued, and does not use up quota.
+- **Blocked key combinations**: `ctrl+alt+delete`, `alt+f4`, `meta+l`, `meta+r` and
+  `ctrl+shift+esc` by default. Matching is exact, after aliases and modifier order are
+  normalised (`win+l`, `super+l` and `CMD+L` are all `meta+l`); `blocked_keys` replaces the list.
+- **Stop file**: while the `stop_file` exists, all input is refused. Creating a file is the
+  quickest way to stop the model from outside; the USB device has its own button for the same
+  purpose ([protocol.md](protocol.md)).
+- **Releasing is always allowed.** Letting go of a mouse button is never refused or counted, so a
+  limit that trips in the middle of a drag cannot leave a button held down.
+
+A refusal is a tool error (`isError`) whose text says why and which setting to change. Looking
+(`screenshot`, `zoom`, `list_monitors`) is never limited, so a stopped model can still see.
+
 ## Failure behaviour
 
 - An action that fails returns a tool result with `isError`, so the model sees the reason.

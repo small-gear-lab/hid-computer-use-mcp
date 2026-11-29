@@ -266,3 +266,100 @@ fn the_hid_serial_backend_is_configured_and_reaches_what_hid_space_says() {
         HidSpace::Monitor(2)
     );
 }
+
+// ---- safety section ----------------------------------------------------------------
+
+fn profile_with(extra: &str) -> std::result::Result<crate::ComputerUse, String> {
+    let text = format!(
+        "[profiles.p.capture]\nbackend=\"command\"\ncommand=[\"c\"]\n[profiles.p.input]\nbackend=\"none\"\n{extra}"
+    );
+    Config::parse(&text)?.profile(None)?.1.build()
+}
+
+#[test]
+fn safety_is_optional_and_every_key_is_optional() {
+    assert!(profile_with("").is_ok());
+    assert!(profile_with("[profiles.p.safety]\n").is_ok());
+    assert!(profile_with("[profiles.p.safety]\nmax_per_second = 5\n").is_ok());
+}
+
+#[test]
+fn the_safety_defaults_are_on() {
+    let config = Config::parse(ONE).unwrap();
+    let policy = config.profile(None).unwrap().1.safety.policy().unwrap();
+    assert_eq!(policy, crate::safety::SafetyPolicy::default());
+    assert_eq!(policy.blocked_keys.len(), 5);
+    assert!(policy.max_per_second > 0 && policy.max_per_minute > 0);
+}
+
+#[test]
+fn safety_settings_override_only_what_they_name() {
+    let text = format!(
+        "{ONE}\n[profiles.only.safety]\nmax_per_second = 3\nlog_text = true\nblocked_keys = [\"ctrl+w\"]\nstop_file = \"/tmp/stop\"\nlog = \"/tmp/ops.jsonl\"\n"
+    );
+    let policy = Config::parse(&text)
+        .unwrap()
+        .profile(None)
+        .unwrap()
+        .1
+        .safety
+        .policy()
+        .unwrap();
+    assert_eq!(policy.max_per_second, 3);
+    assert_eq!(
+        policy.max_per_minute,
+        crate::safety::DEFAULT_MAX_PER_MINUTE,
+        "left alone"
+    );
+    assert!(policy.log_text);
+    assert_eq!(policy.blocked_keys, vec!["ctrl+w".parse().unwrap()]);
+    assert_eq!(
+        policy.stop_file.as_deref(),
+        Some(std::path::Path::new("/tmp/stop"))
+    );
+    assert_eq!(
+        policy.log.as_deref(),
+        Some(std::path::Path::new("/tmp/ops.jsonl"))
+    );
+}
+
+#[test]
+fn an_empty_blocked_list_and_zero_limits_switch_the_guards_off() {
+    let text = format!(
+        "{ONE}\n[profiles.only.safety]\nblocked_keys = []\nmax_per_second = 0\nmax_per_minute = 0\n"
+    );
+    let policy = Config::parse(&text)
+        .unwrap()
+        .profile(None)
+        .unwrap()
+        .1
+        .safety
+        .policy()
+        .unwrap();
+    assert!(policy.blocked_keys.is_empty());
+    assert_eq!((policy.max_per_second, policy.max_per_minute), (0, 0));
+}
+
+#[test]
+fn safety_typos_and_bad_keys_are_errors() {
+    assert!(Config::parse(&format!("{ONE}\n[profiles.only.safety]\nmax_per_sec = 1\n")).is_err());
+    assert!(Config::parse(&format!(
+        "{ONE}\n[profiles.only.safety]\nmax_per_second = -1\n"
+    ))
+    .is_err());
+    let err = profile_with("[profiles.p.safety]\nblocked_keys = [\"ctrl+banana\"]\n")
+        .err()
+        .unwrap();
+    assert!(
+        err.contains("safety") && err.contains("ctrl+banana"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_log_that_cannot_be_opened_is_a_build_error() {
+    let err = profile_with("[profiles.p.safety]\nlog = \"/nonexistent-dir/ops.jsonl\"\n")
+        .err()
+        .unwrap();
+    assert!(err.contains("operation log"), "{err}");
+}

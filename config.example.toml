@@ -25,6 +25,23 @@ backend = "sendinput"
 command = ["/mnt/c/tools/input.exe"]
 timeout_secs = 10
 
+# Safeguards around the input backend. They are ON by default for every profile; this
+# section only changes them, and anything left out keeps its default.
+[profiles.windows-from-wsl.safety]
+# One JSON line per operation, refused ones included. Off unless set.
+log = "/tmp/hid-computer-use-mcp-ops.jsonl"
+# Put the text given to type_text in the log. Off by default: it can contain passwords.
+log_text = false
+# Operation limits (0 = no limit). A refused operation is reported, never queued.
+max_per_second = 20
+max_per_minute = 600
+# Key combinations that are refused. Setting this REPLACES the default list, so [] allows
+# everything. The default list is the one below.
+blocked_keys = ["ctrl+alt+delete", "alt+f4", "meta+l", "meta+r", "ctrl+shift+esc"]
+# While this file exists, all input is refused (releasing a mouse button still works). Create
+# it to stop the model at once, delete it to resume.
+stop_file = "/tmp/hid-computer-use-mcp.stop"
+
 # Look only: screenshots work, every input operation is refused.
 [profiles.look-only]
 

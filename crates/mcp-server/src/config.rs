@@ -15,6 +15,7 @@ use serde::Deserialize;
 
 use computer_use_core::{CaptureBackend, InputBackend};
 
+use crate::safety::{self, SafeInput, SafetyPolicy, SystemClock};
 use crate::{ComputerUse, NoInput, DEFAULT_MAX_LONG_EDGE};
 
 #[derive(Debug, Deserialize)]
@@ -33,6 +34,43 @@ pub struct Profile {
     pub max_long_edge: Option<u32>,
     pub capture: CaptureConfig,
     pub input: InputConfig,
+    /// Safeguards around the input backend. They are on by default; this section only
+    /// changes them.
+    #[serde(default)]
+    pub safety: SafetyConfig,
+}
+
+/// Every field is optional; what is left out keeps its safe default.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SafetyConfig {
+    /// Append one JSON line per operation (refused ones too) to this file.
+    pub log: Option<PathBuf>,
+    /// Put the text of `type_text` in the log. Off by default: it can contain passwords.
+    pub log_text: Option<bool>,
+    /// At most this many operations in any second; 0 means no limit.
+    pub max_per_second: Option<u32>,
+    /// At most this many operations in any minute; 0 means no limit.
+    pub max_per_minute: Option<u32>,
+    /// Key combinations that are refused. Replaces the default list, so `[]` allows all.
+    pub blocked_keys: Option<Vec<String>>,
+    /// While this file exists, all input is refused.
+    pub stop_file: Option<PathBuf>,
+}
+
+impl SafetyConfig {
+    fn policy(&self) -> Result<SafetyPolicy, String> {
+        let mut policy = SafetyPolicy::default();
+        policy.log = self.log.clone();
+        policy.log_text = self.log_text.unwrap_or(policy.log_text);
+        policy.max_per_second = self.max_per_second.unwrap_or(policy.max_per_second);
+        policy.max_per_minute = self.max_per_minute.unwrap_or(policy.max_per_minute);
+        if let Some(keys) = &self.blocked_keys {
+            policy.blocked_keys = safety::parse_keys(keys)?;
+        }
+        policy.stop_file = self.stop_file.clone();
+        Ok(policy)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -192,6 +230,14 @@ impl Profile {
                 Arc::new(HidInput::new(client, capture.clone(), space))
             }
         };
+        let input: Arc<dyn InputBackend> = Arc::new(
+            SafeInput::new(
+                input,
+                self.safety.policy().map_err(|e| format!("safety: {e}"))?,
+                Arc::new(SystemClock::default()),
+            )
+            .map_err(|e| format!("safety: {e}"))?,
+        );
         let max_long_edge = self.max_long_edge.unwrap_or(DEFAULT_MAX_LONG_EDGE);
         if max_long_edge == 0 {
             return Err("max_long_edge must be at least 1".into());

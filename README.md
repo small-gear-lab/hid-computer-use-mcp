@@ -84,7 +84,11 @@ input.
 
 This gives a model control of a real machine. Run it only on machines and accounts where that
 is acceptable, prefer a `look-only` profile until you trust the setup, and watch what it does.
-Safeguards such as an emergency stop, rate limits and an allow list are planned (#21).
+
+Every profile has safeguards that are on by default: an operation log (optional file), rate
+limits, a list of blocked key combinations (`alt+f4`, `ctrl+alt+delete`, `meta+l`, ...) and a
+stop file that halts all input while it exists. They are configured in the profile's `safety`
+section; see `config.example.toml` and [docs/architecture.md](docs/architecture.md#safeguards).
 
 ## Layout
 
