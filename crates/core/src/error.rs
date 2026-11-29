@@ -15,6 +15,11 @@ pub enum Error {
     #[error("{0} is not supported by this backend")]
     Unsupported(&'static str),
 
+    /// A safeguard refused the operation (rate limit, blocked key, stop file). Nothing was
+    /// sent. The message says why and how to change it.
+    #[error("{0}")]
+    Blocked(String),
+
     /// The caller gave arguments that cannot be acted on (reported back to the model).
     #[error("{0}")]
     InvalidArgument(String),
