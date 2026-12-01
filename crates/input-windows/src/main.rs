@@ -12,6 +12,7 @@
 #[cfg(windows)]
 mod indicator;
 mod plan;
+mod toplevel;
 mod tree;
 #[cfg(windows)]
 mod uia;
@@ -90,6 +91,11 @@ enum Command {
     /// Print whether the IME of the window that has the keyboard focus is on, as JSON
     /// (`{"open":true,"conversion":9}`), or `null` when that cannot be read.
     Ime,
+    /// Print the top-level windows as a JSON array, in the order the system enumerates them
+    /// (the documentation does not call it the z-order): `id`, `pid`, `title`, `path`, `class`,
+    /// `bounds` (desktop pixels), `focused`, `minimized`, `elevated`. A window that is not visible,
+    /// cloaked, without a title or a tool window is left out.
+    Windows,
     /// Print the UI tree (UI Automation) of the application that has the focus, or of the
     /// top-level window that `--app` names, as JSON for the server's accessibility backend:
     /// `{"nodes":[{"index":0,"role":"window","name":"...","bounds":{...}}],"truncated":false}`.
@@ -130,9 +136,11 @@ fn events_for(command: Command, desktop: &Rect) -> Result<Option<Vec<plan::Event
         Command::Scroll { dx, dy } => plan::scroll(dx, dy),
         Command::Key { combo } => plan::key(&combo)?,
         Command::Type { text } => plan::text(&text),
-        Command::Cursor | Command::Foreground | Command::Ime | Command::Tree { .. } => {
-            return Ok(None)
-        }
+        Command::Cursor
+        | Command::Foreground
+        | Command::Ime
+        | Command::Windows
+        | Command::Tree { .. } => return Ok(None),
     }))
 }
 
@@ -146,6 +154,20 @@ enum Kind {
 #[cfg(windows)]
 fn run(command: Command) -> Result<(), String> {
     win::init();
+    if matches!(command, Command::Windows) {
+        let windows: Vec<serde_json::Value> = win::top_level_windows()
+            .into_iter()
+            .map(|w| {
+                serde_json::json!({
+                    "id": w.id, "pid": w.pid, "title": w.title, "path": w.path, "class": w.class,
+                    "bounds": w.bounds, "focused": w.focused, "minimized": w.minimized,
+                    "elevated": w.elevated,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::Value::Array(windows));
+        return Ok(());
+    }
     if let Command::Tree { app, max_nodes } = &command {
         let tree = uia::read(app.as_deref(), *max_nodes as usize)?;
         let json = serde_json::to_string(&tree).map_err(|e| e.to_string())?;
@@ -240,7 +262,7 @@ mod tests {
 
     #[test]
     fn the_readers_only_read() {
-        for reader in ["cursor", "foreground", "ime", "tree"] {
+        for reader in ["cursor", "foreground", "ime", "tree", "windows"] {
             let args = Args::try_parse_from(["input", reader]).unwrap();
             assert!(
                 events_for(args.command, &DESKTOP).unwrap().is_none(),

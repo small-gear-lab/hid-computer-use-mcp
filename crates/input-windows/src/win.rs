@@ -32,7 +32,15 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::System::Threading::OpenProcessToken;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, WindowFromPoint, GA_ROOT};
 
+use windows_sys::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetWindowLongW, GetWindowRect, IsIconic, IsWindowVisible, GWL_EXSTYLE,
+};
+
 use crate::plan::Event;
+use crate::toplevel::{self, Facts};
 
 /// Makes coordinates physical pixels on every monitor, whatever its scaling.
 pub fn init() {
@@ -251,6 +259,113 @@ pub fn ime() -> Option<Ime> {
             source: "imm",
         })
     }
+}
+
+/// A top-level window, as `input windows` prints it.
+pub struct TopLevel {
+    pub id: u64,
+    pub pid: u32,
+    pub title: String,
+    pub path: Option<String>,
+    pub class: String,
+    /// Where it is, in desktop pixels; `None` when neither rectangle could be read.
+    pub bounds: Option<Rect>,
+    pub focused: bool,
+    pub minimized: bool,
+    pub elevated: Option<bool>,
+}
+
+unsafe extern "system" fn collect(window: HWND, list: isize) -> i32 {
+    // SAFETY: `list` is the `&mut Vec<HWND>` that `top_level_windows` passed in.
+    let list = &mut *(list as *mut Vec<HWND>);
+    list.push(window);
+    1 // TRUE: go on to the next window
+}
+
+fn window_title(window: HWND) -> String {
+    unsafe {
+        let len = GetWindowTextLengthW(window).max(0) as usize;
+        let mut buf = vec![0u16; len + 1];
+        let copied = GetWindowTextW(window, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+        String::from_utf16_lossy(&buf[..copied])
+    }
+}
+
+/// The window's rectangle in desktop pixels. The extended frame bounds are preferred (what is
+/// drawn, without the invisible resize border `GetWindowRect` includes); whether they are physical
+/// pixels for a DPI-aware process and exclude that border is not stated in the documentation, so
+/// this is unverified. `GetWindowRect` is the fallback.
+fn window_bounds(window: HWND) -> Option<Rect> {
+    unsafe {
+        let mut rect = std::mem::zeroed::<windows_sys::Win32::Foundation::RECT>();
+        let framed = DwmGetWindowAttribute(
+            window,
+            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            (&mut rect as *mut windows_sys::Win32::Foundation::RECT).cast(),
+            std::mem::size_of::<windows_sys::Win32::Foundation::RECT>() as u32,
+        ) == 0;
+        if !framed && GetWindowRect(window, &mut rect) == 0 {
+            return None;
+        }
+        let (width, height) = (
+            i64::from(rect.right) - i64::from(rect.left),
+            i64::from(rect.bottom) - i64::from(rect.top),
+        );
+        if width <= 0 || height <= 0 {
+            return None;
+        }
+        Some(Rect {
+            x: rect.left,
+            y: rect.top,
+            width: u32::try_from(width).ok()?,
+            height: u32::try_from(height).ok()?,
+        })
+    }
+}
+
+/// The top-level windows a person would call windows, in the order `EnumWindows` gives them (the
+/// documentation does not say that this is the z-order).
+pub fn top_level_windows() -> Vec<TopLevel> {
+    let mut all: Vec<HWND> = Vec::new();
+    unsafe {
+        EnumWindows(Some(collect), (&mut all as *mut Vec<HWND>) as isize);
+    }
+    let foreground = unsafe { GetForegroundWindow() };
+    all.into_iter()
+        .filter_map(|window| unsafe {
+            let title = window_title(window);
+            let mut cloaked = 0u32;
+            // A failure (an old system without the attribute) leaves 0: not cloaked.
+            DwmGetWindowAttribute(
+                window,
+                DWMWA_CLOAKED as u32,
+                (&mut cloaked as *mut u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            let facts = Facts {
+                visible: IsWindowVisible(window) != 0,
+                cloaked: cloaked != 0,
+                ex_style: GetWindowLongW(window, GWL_EXSTYLE) as u32,
+                has_title: !title.is_empty(),
+            };
+            if !toplevel::listed(facts) {
+                return None;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(window, &mut pid);
+            Some(TopLevel {
+                id: window as usize as u64,
+                pid,
+                title,
+                path: process_path(pid),
+                class: class_name(window),
+                bounds: window_bounds(window),
+                focused: window == foreground,
+                minimized: IsIconic(window) != 0,
+                elevated: process_elevation(pid),
+            })
+        })
+        .collect()
 }
 
 fn class_name(window: HWND) -> String {

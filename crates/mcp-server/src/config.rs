@@ -19,6 +19,7 @@ use crate::accessibility::CommandAccessibility;
 use crate::foreground::CommandWindows;
 use crate::ime::CommandIme;
 use crate::safety::{self, SafeInput, SafetyPolicy, SystemClock};
+use crate::window_list::CommandWindowList;
 use crate::{ComputerUse, NoInput, DEFAULT_MAX_LONG_EDGE};
 use helper_session::{SessionCapture, SessionInput};
 
@@ -47,6 +48,11 @@ pub struct Profile {
     /// the output format is described in `crates/mcp-server/src/accessibility.rs`. There is no
     /// default: without it, `ui_tree` answers that it cannot be read.
     pub accessibility_command: Option<Vec<String>>,
+    /// Prints the windows of the target as a JSON array, for the `list_windows` tool (`input.exe
+    /// windows` on Windows; the format is in `crates/mcp-server/src/window_list.rs`). Defaults to
+    /// the `sendinput` input command followed by `windows`; without it, and for any other input
+    /// backend, `list_windows` answers that it cannot be read.
+    pub window_list_command: Option<Vec<String>>,
     /// Other input backends, chosen per call with the `via` argument of the input tools (for
     /// example `hid` next to a software default, for the UAC prompt or the sign-in screen).
     /// The default stays `input`; nothing switches by itself. Each gets the same safeguards.
@@ -395,6 +401,19 @@ impl Profile {
         if let Some(command) = ime_command {
             non_empty(&command, "ime_command")?;
             server = server.with_ime_source(Arc::new(CommandIme::new(command)));
+        }
+        let window_list_command = match (&self.window_list_command, &self.input) {
+            (Some(command), _) => Some(command.clone()),
+            (None, InputConfig::Sendinput { command, .. }) => {
+                let mut command = command.clone();
+                command.push("windows".into());
+                Some(command)
+            }
+            (None, _) => None,
+        };
+        if let Some(command) = window_list_command {
+            non_empty(&command, "window_list_command")?;
+            server = server.with_window_lister(Arc::new(CommandWindowList::new(command)));
         }
         if let Some(command) = &self.accessibility_command {
             non_empty(command, "accessibility_command")?;

@@ -18,6 +18,12 @@ max_long_edge = 1568
 # answers that it cannot be read.
 # ime_command = ["/mnt/c/tools/input.exe", "ime"]
 
+# What the `list_windows` tool runs to list the windows of the target as a JSON array. With the
+# sendinput input below it defaults to `input.exe windows`; for any other input backend (the USB
+# device) name the helper that runs on the target. Not set and not sendinput: the tool answers that
+# it cannot be read.
+# window_list_command = ["/mnt/c/tools/input.exe", "windows"]
+
 # What the `ui_tree` tool runs to read the UI tree of the target as JSON (the accessibility
 # backend; also what `click` with `element_index` refers to). The server appends
 # `[--app NAME] --max-nodes N`. There is no default: not set, the tool answers that it cannot be
