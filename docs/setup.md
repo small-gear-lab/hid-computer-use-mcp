@@ -117,7 +117,8 @@ pointer range is mapped onto (`hid_space`).
    different COM number: look it up in the Device Manager and update `port` in the profile.
 3. **Check the serial port** (nothing is typed or moved by this; a COM port is opened by one program at a
    time, so with the MCP server running, which keeps the port once it has used it, this and the real-device
-   tests fail with "access denied" until the server is stopped):
+   tests fail with "access denied" until the server is stopped; with a server that several clients share, section
+   8, that server is the one that has it):
 
    ```sh
    # Windows (PowerShell), from the repository
@@ -605,26 +606,39 @@ The named pipe is created once (a second server, or a program that took the name
 clients from other machines and is not given to other users by its default permissions. Whoever can connect can do what
 the server can do, which is what starting the server would let them do anyway.
 
-`--serve` stops on Ctrl-C or SIGTERM and removes the socket. To keep it running, a user service does it (an example;
-it has not been tried under systemd yet):
+`--serve` stops on Ctrl-C or SIGTERM and removes the socket. To keep it running, a user service does it
+(`systemctl --user enable --now hid-computer-use-mcp.service`):
 
 ```ini
 # ~/.config/systemd/user/hid-computer-use-mcp.service
 [Unit]
-Description=hid-computer-use-mcp, shared by several clients
+Description=hid-computer-use-mcp, the one server that several MCP clients share (--connect)
 
 [Service]
 ExecStart=/path/to/hid-computer-use-mcp --serve --config %h/.config/hid-computer-use-mcp/config.toml --profile gnome-via-hid
 Restart=on-failure
+RestartSec=5
 
 [Install]
 WantedBy=default.target
 ```
 
+Two things to know when it runs as a service:
+
+- **The server reads its configuration when it starts.** A change to the profile (the `layout`, say) takes effect after
+  `systemctl --user restart hid-computer-use-mcp.service`. That ends every client's connection: the relays exit, and a
+  client has to connect again (in Claude Code, `/mcp`, then `hid-computer-use`).
+- **It needs the environment of the desktop session**, which the user manager of a GNOME session has (`DISPLAY`,
+  `WAYLAND_DISPLAY`, `XAUTHORITY`, the session bus). Without them the helpers cannot reach the portals and the window
+  positions of X11 windows are not known.
+
 Measured on the four-monitor GNOME machine with `scripts/gnome-input-check/shared_server_check.py`: two relays connected
 at once and took a screenshot of every monitor each, a third client's click without a screenshot was refused, and the
-second client kept working after the first had gone. Not done yet: the server is started by hand (a relay that starts it
-when none is running), the operation log does not say which client did what, `doctor` does not list the clients, and the
-Windows named pipe has been compiled and linted but not run on a Windows machine. With the USB device on a Windows
+second client kept working after the first had gone. Run as the user service above, `doctor` through a relay said
+`ok` for all nine checks (the USB device, the IME state, the window list, the UI tree), two Claude Code sessions used the
+one device at the same time, and the service was restarted and the sessions connected again. Not done yet: a relay that
+starts the server when none is running, the operation log does not say which client did what, `doctor` does not list the
+clients, the service has not been seen to come back after a reboot or a log-out, and the Windows named pipe has been
+compiled and linted but not run on a Windows machine. With the USB device on a Windows
 machine and a client in WSL2, the relay is the Windows build (`hid-computer-use-mcp.exe --connect`), started through
 interop like the server is today.

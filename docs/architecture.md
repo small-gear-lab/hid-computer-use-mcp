@@ -150,8 +150,8 @@ target by a helper command that prints JSON (`input.exe foreground`, `input.exe 
 Windows; `CommandWindows`, `CommandIme` in `mcp-server`). With a `sendinput` input the commands default to
 that helper; with the USB device as the input the profile names them (`safety.window_command` for the focus,
 `window_list_command`, `ime_command`). On GNOME the list is `a11y-atspi windows` (which asks the `window-locator`
-Shell extension) and the IME is `scripts/linux-ime/fcitx5-ime-state.sh` for fcitx5 with Mozc, which knows only
-`off`. Where nothing can read it, the tool says so (or answers `unknown`) rather than
+Shell extension) and the IME is `scripts/linux-ime/fcitx5-ime-state.sh` for fcitx5 with Mozc, which knows `off`, and `on` too
+when Mozc has the small patch next to it that makes it write its mode to a file. Where nothing can read it, the tool says so (or answers `unknown`) rather than
 guessing: typing Japanese is done with keys, and 半角/全角 only toggles the IME, so a model looks
 before it presses.
 
