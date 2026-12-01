@@ -421,6 +421,15 @@ What it does and does not do:
   not the gap. Ways round it: keep one monitor at 100 % and as wide as the others, or use the USB device with
   `hid_space = "logical_desktop"`, which reached the whole of every monitor at 125 % and 150 % mixed.
 
+### Checking that a capture shows the monitor it was asked for
+
+`scripts/gnome-input-check/capture_colors.py SERVER CONFIG PROFILE` opens a full-screen window of one solid colour on
+every monitor (`probe_color.py`), captures each monitor through the server's `screenshot` and compares the dominant
+colour and the shape (wide or tall) of every picture with what that monitor was given. The pictures are only counted
+and deleted, so nobody has to look at a picture of the desktop, which holds the person's work. Measured on the four
+monitors here (two of them rotated, scale 1.0): every capture was the colour of its own monitor (100 % of the picture),
+and the two rotated monitors came back tall (882 x 1568 for 1080 x 1920).
+
 ### The IME state on Linux (`ime_state`, fcitx5 with Mozc)
 
 `scripts/linux-ime/fcitx5-ime-state.sh` is the `ime_command` for a desktop whose input method is fcitx5 with Mozc
