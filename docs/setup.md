@@ -547,6 +547,13 @@ was checked end to end (`scripts/gnome-input-check/hid_click_check.py`).
   X11 ordinary-window click landed (+8.5, +58.5) px off once and did not in the four runs after it; the person at the
   desk thinks they may have touched the mouse during that run, which would do it (a real mouse moves the pointer
   between the device's move and its press), so keep your hands off the mouse while `hid_click_check.py` runs.
+- **`layout` is the desktop's own layout.** The device sends key positions, and the desktop turns them into characters
+  with whatever layout it is set to, so `layout` in the profile has to be that one, not the layout of the keyboard under
+  your fingers (`gsettings get org.gnome.desktop.input-sources sources` says it: `jp` is `"jis"`, `us` is `"us"`).
+  With the wrong one the letters and digits are right and the symbols are not: a profile with `"us"` on a JIS desktop
+  typed `:` as `+`, `(` as `)` and `)` as `~`. With `"jis"` on that desktop all 94 printable ASCII characters
+  (`!"#$%&'()*+,-./0-9:;<=>?@A-Z[\]^_\`a-z{|}~`) came out as typed in a test window with a text field
+  (`probe_ime.py`; the IME off, `ime_state` says `off`).
 - **The serial port needs a group or a rule.** `/dev/ttyACM*` is `root:dialout`, mode 660. Adding yourself to
   `dialout` works only for sessions that start after the user manager restarts: with lingering on (the user manager
   keeps running across log-outs) a fresh log-in still has the old groups; a reboot, or a udev rule that tags the device
