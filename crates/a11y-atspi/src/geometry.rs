@@ -15,7 +15,7 @@
 //!
 //! Anything else has **no position**, and the server then refuses to click it instead of guessing.
 
-use computer_use_core::{Point, Rect};
+use computer_use_core::{logical_origin_to_desktop_f, Monitor, Point, Rect};
 
 /// What AT-SPI answers for "this has no position" (it is `i32::MIN`: seen on a GNOME Shell dialog).
 pub const NO_POSITION: i32 = i32::MIN;
@@ -52,6 +52,8 @@ pub struct WindowFacts {
     pub pid: Option<u32>,
     /// The window's title, as AT-SPI names it.
     pub title: String,
+    /// The window's width in AT-SPI's own units, when it said (the unit of an X window's elements is told from it).
+    pub width: Option<i32>,
 }
 
 /// A window on the X server, as it says about itself.
@@ -66,6 +68,21 @@ pub struct X11Window {
     /// window AT-SPI describes starts after it. Zero for a toolkit that does not use it.
     pub frame_left: i32,
     pub frame_top: i32,
+    pub frame_right: i32,
+    pub frame_bottom: i32,
+    /// The X window's size, in the X server's pixels.
+    pub width: i32,
+    pub height: i32,
+}
+
+/// How the X server's pixels relate to the desktop, when it is XWayland on a scaled Wayland desktop.
+#[derive(Clone, Debug, PartialEq)]
+pub struct X11Space {
+    /// X pixels per logical pixel: the X root's width over the width of the compositor's logical layout. 2 on a
+    /// GNOME desktop with a fractional scale (XWayland runs at an integer scale and the compositor scales it
+    /// down: measured, HDMI-1 at 125 % had its window at (2160, 1010) on X for the logical position (1080, 505)).
+    pub scale: f64,
+    pub monitors: Vec<Monitor>,
 }
 
 /// What the machine can tell about window positions.
@@ -73,6 +90,8 @@ pub struct X11Window {
 pub struct Placement {
     /// The viewable windows on the X server that said which process they belong to.
     pub x11_windows: Vec<X11Window>,
+    /// How X pixels relate to the desktop; `None` where they are desktop pixels already (an X11 session).
+    pub x11_space: Option<X11Space>,
     /// What the Shell extension said about this window.
     pub shell: Shell,
 }
@@ -108,12 +127,15 @@ pub enum Unknown {
     ShellNotAllowed,
     /// The Shell extension is waiting for the person to answer its dialog.
     ShellConsentPending,
+    /// An X11 window on a scaled desktop whose units could not be told (the toolkit's pixels are neither the
+    /// compositor's logical ones nor the X server's) or that is on no monitor.
+    X11Units,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Origin {
     /// Where the window's content starts on the desktop, where that came from, and the scale to multiply
-    /// the window's own pixels by (1 for an X11 window, which is checked at that scale only).
+    /// the window's own pixels by (the monitor's scale; for an X window on a desktop that is not scaled, 1).
     Known {
         point: Point,
         source: Source,
@@ -149,6 +171,10 @@ impl Origin {
                 "positions unknown: the GNOME Shell extension window-locator is asking the person to allow this \
                  program (a dialog in the Shell); once it is answered, read the tree again. Roles, names and states \
                  are real; meanwhile click by position in a screenshot",
+            ),
+            Origin::Unknown(Unknown::X11Units) => Some(
+                "positions unknown: this is an X11 window on a scaled desktop and the unit its elements are \
+                 measured in could not be told from the window's size, so no element has bounds",
             ),
             Origin::Unknown(Unknown::Ambiguous) => Some(
                 "positions unknown: this application has several windows on the X server and this one could not \
@@ -197,15 +223,63 @@ pub fn window_origin(facts: &WindowFacts, placement: &Placement) -> Origin {
         }
     };
     match chosen {
-        Some(w) => Origin::Known {
-            point: Point {
-                x: w.x + w.frame_left,
-                y: w.y + w.frame_top,
-            },
+        Some(w) => x11_origin(w, facts, placement.x11_space.as_ref()),
+        None => Origin::Unknown(Unknown::Ambiguous),
+    }
+}
+
+/// Where an X window's content starts on the desktop, and the scale for its elements.
+///
+/// Without `space` the X server's pixels are desktop pixels (an X11 session) and the unit is 1. With it (XWayland
+/// on a scaled desktop) the position is divided by the X server's scale to the compositor's logical position, which
+/// the monitor layout turns into desktop pixels like a Wayland window's. What the elements are measured in is
+/// told from the window's own size: GTK reports logical pixels (the X window is `space.scale` times as wide as
+/// AT-SPI says), a toolkit that does not know about the scale reports X pixels (the same width). Anything else
+/// has no position.
+fn x11_origin(w: &X11Window, facts: &WindowFacts, space: Option<&X11Space>) -> Origin {
+    let point = Point {
+        x: w.x + w.frame_left,
+        y: w.y + w.frame_top,
+    };
+    let Some(space) = space else {
+        return Origin::Known {
+            point,
             source: Source::X11,
             scale: 1.0,
+        };
+    };
+    let unknown = Origin::Unknown(Unknown::X11Units);
+    let content_width = w.width - w.frame_left - w.frame_right;
+    let content_height = w.height - w.frame_top - w.frame_bottom;
+    let (Some(atspi_width), true) = (facts.width.filter(|v| *v > 0), space.scale > 0.0) else {
+        return unknown;
+    };
+    if content_width <= 0 || content_height <= 0 {
+        return unknown;
+    }
+    let ratio = f64::from(content_width) / f64::from(atspi_width);
+    let near = |a: f64, b: f64| (a - b).abs() <= 0.03 * b;
+    let unit_is_logical = near(ratio, space.scale);
+    if !unit_is_logical && !near(ratio, 1.0) {
+        return unknown;
+    }
+    let Some((origin, monitor_scale)) = logical_origin_to_desktop_f(
+        &space.monitors,
+        f64::from(point.x) / space.scale,
+        f64::from(point.y) / space.scale,
+        f64::from(content_width) / space.scale,
+        f64::from(content_height) / space.scale,
+    ) else {
+        return unknown;
+    };
+    Origin::Known {
+        point: origin,
+        source: Source::X11,
+        scale: if unit_is_logical {
+            monitor_scale
+        } else {
+            monitor_scale / space.scale
         },
-        None => Origin::Unknown(Unknown::Ambiguous),
     }
 }
 
@@ -240,6 +314,7 @@ mod tests {
         WindowFacts {
             pid,
             title: title.into(),
+            width: None,
         }
     }
 
@@ -251,12 +326,17 @@ mod tests {
             y,
             frame_left: frame.0,
             frame_top: frame.1,
+            frame_right: 0,
+            frame_bottom: 0,
+            width: 0,
+            height: 0,
         }
     }
 
     fn placement(windows: Vec<X11Window>, shell: Shell) -> Placement {
         Placement {
             x11_windows: windows,
+            x11_space: None,
             shell,
         }
     }
@@ -454,5 +534,180 @@ mod tests {
             scale: 0.0,
         };
         assert!(desktop_bounds(&broken, ext(1, 1, 10, 10)).is_none());
+    }
+    // ---- XWayland on a scaled desktop (measured on the real machine at 125 %) ----
+
+    fn monitor(index: usize, x: i32, y: i32, scale: f64, w: u32, h: u32) -> Monitor {
+        Monitor {
+            index,
+            name: format!("M{index}"),
+            rect: Rect {
+                x,
+                y,
+                width: w,
+                height: h,
+            },
+            scale_factor: scale,
+            primary: index == 1,
+        }
+    }
+
+    /// HDMI-1 at 125 % (logical (1080, 505)) next to monitors at 100 %, X root 8160 x 4898 = twice the logical layout.
+    fn space() -> X11Space {
+        X11Space {
+            scale: 2.0,
+            monitors: vec![
+                monitor(0, 0, 23, 1.0, 1080, 1920),
+                monitor(1, 1350, 631, 1.25, 1920, 1080),
+                monitor(2, 1350, 1711, 1.0, 1920, 1080),
+                monitor(3, 3750, 0, 1.0, 1080, 1920),
+            ],
+        }
+    }
+
+    fn scaled(w: X11Window, atspi_width: i32) -> (Origin, Origin) {
+        let p = Placement {
+            x11_windows: vec![w],
+            x11_space: Some(space()),
+            shell: Shell::Absent,
+        };
+        let f = WindowFacts {
+            pid: Some(200),
+            title: "probe".into(),
+            width: Some(atspi_width),
+        };
+        (
+            window_origin(&f, &p),
+            window_origin(
+                &f,
+                &Placement {
+                    x11_space: None,
+                    ..p
+                },
+            ),
+        )
+    }
+
+    fn x_window(x: i32, y: i32, width: i32, height: i32) -> X11Window {
+        X11Window {
+            pid: 200,
+            title: "probe".into(),
+            x,
+            y,
+            frame_left: 0,
+            frame_top: 0,
+            frame_right: 0,
+            frame_bottom: 0,
+            width,
+            height,
+        }
+    }
+
+    #[test]
+    fn an_x11_window_on_a_scaled_desktop_goes_through_the_logical_layout() {
+        // the full-screen test window on HDMI-1: X (2160, 1010) 3072 x 1728, GTK says its content is 1536 wide
+        let (origin, without) = scaled(x_window(2160, 1010, 3072, 1728), 1536);
+        assert_eq!(
+            origin,
+            Origin::Known {
+                point: Point { x: 1350, y: 631 },
+                source: Source::X11,
+                scale: 1.25
+            }
+        );
+        // the label of that window, 1536 x 864 in GTK's units: the monitor's whole rectangle
+        assert_eq!(
+            desktop_bounds(
+                &origin,
+                Extents {
+                    x: 0,
+                    y: 0,
+                    width: 1536,
+                    height: 864
+                }
+            ),
+            Some(Rect {
+                x: 1350,
+                y: 631,
+                width: 1920,
+                height: 1080
+            })
+        );
+        // what it did before: X pixels taken for desktop pixels, twice too far
+        assert_eq!(without.point(), Some(Point { x: 2160, y: 1010 }));
+    }
+
+    #[test]
+    fn a_window_on_a_100_percent_monitor_of_a_scaled_desktop() {
+        // eDP-1: logical (1080, 1369) 1920 x 1080 is X (2160, 2738) 3840 x 2160
+        let (origin, _) = scaled(x_window(2160, 2738, 3840, 2160), 1920);
+        assert_eq!(
+            origin,
+            Origin::Known {
+                point: Point { x: 1350, y: 1711 },
+                source: Source::X11,
+                scale: 1.0
+            }
+        );
+    }
+
+    #[test]
+    fn a_toolkit_that_measures_in_x_pixels_is_scaled_down_by_the_x_scale_too() {
+        // the same window, but the toolkit says 3072 (X pixels): its elements are twice as many units
+        let (origin, _) = scaled(x_window(2160, 1010, 3072, 1728), 3072);
+        let Origin::Known { point, scale, .. } = origin else {
+            panic!("{origin:?}")
+        };
+        assert_eq!(point, Point { x: 1350, y: 631 });
+        assert_eq!(scale, 0.625);
+        assert_eq!(
+            desktop_bounds(
+                &origin,
+                Extents {
+                    x: 0,
+                    y: 0,
+                    width: 3072,
+                    height: 1728
+                }
+            ),
+            Some(Rect {
+                x: 1350,
+                y: 631,
+                width: 1920,
+                height: 1080
+            })
+        );
+    }
+
+    #[test]
+    fn a_unit_that_is_neither_gets_no_position() {
+        // 2000 is neither 3072 (X pixels) nor 1536 (logical)
+        let (origin, _) = scaled(x_window(2160, 1010, 3072, 1728), 2000);
+        assert_eq!(origin, Origin::Unknown(Unknown::X11Units));
+        assert!(origin.note().unwrap().contains("could not be told"));
+        // the width unknown
+        let p = Placement {
+            x11_windows: vec![x_window(2160, 1010, 3072, 1728)],
+            x11_space: Some(space()),
+            shell: Shell::Absent,
+        };
+        assert_eq!(
+            window_origin(&facts(Some(200), "probe"), &p),
+            Origin::Unknown(Unknown::X11Units)
+        );
+        // on no monitor
+        let (origin, _) = scaled(x_window(20000, 20000, 3072, 1728), 1536);
+        assert_eq!(origin, Origin::Unknown(Unknown::X11Units));
+    }
+
+    #[test]
+    fn the_shadow_of_a_gtk_window_is_taken_off_before_the_size_is_compared() {
+        let mut w = x_window(2160 - 28, 1010 - 24, 3072 + 56, 1728 + 48);
+        w.frame_left = 28;
+        w.frame_right = 28;
+        w.frame_top = 24;
+        w.frame_bottom = 24;
+        let (origin, _) = scaled(w, 1536);
+        assert_eq!(origin.point(), Some(Point { x: 1350, y: 631 }));
     }
 }

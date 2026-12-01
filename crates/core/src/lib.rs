@@ -32,5 +32,6 @@ pub use health::{Check, Health};
 pub use input::{Capabilities, HidSpace, InputBackend, MonitorReach, MouseButton, PointerKind};
 pub use key::{Key, KeyCombo, KeyParseError, Modifier, NamedKey};
 pub use monitor::{
-    bounding_rect, desktop_to_logical, largest_scale, logical_bounding_rect, Monitor,
+    bounding_rect, desktop_to_logical, largest_scale, logical_bounding_rect,
+    logical_origin_to_desktop, logical_origin_to_desktop_f, Monitor,
 };

@@ -19,7 +19,8 @@ use zbus::fdo::DBusProxy;
 use zbus::names::BusName;
 
 use crate::geometry::{
-    desktop_bounds, window_origin, Extents, Origin, Placement, Shell, WindowFacts, X11Window,
+    desktop_bounds, window_origin, Extents, Origin, Placement, Shell, WindowFacts, X11Space,
+    X11Window,
 };
 use crate::names;
 use crate::shell::{self, Locate};
@@ -129,19 +130,21 @@ async fn windows(
 
 /// The viewable windows on the X server that say which process they belong to, with where each is in root
 /// (desktop) coordinates. Empty when there is no X server or it cannot be reached: then no window is taken for
-/// an X11 one, which is the safe answer.
+/// an X11 one, which is the safe answer. The second value is the width of the X root in X pixels (what the X
+/// server's scale is told from, on XWayland).
 ///
 /// This is where the position of an X11 window comes from, **not** from AT-SPI's screen coordinates: GTK 4
 /// reports window-relative ones even on X11, and a real (0, 0) cannot be told from one that is not.
-fn x11_windows() -> Vec<X11Window> {
+fn x11_windows() -> (Vec<X11Window>, Option<u32>) {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, MapState};
 
     let mut found = Vec::new();
     let Ok((conn, screen)) = x11rb::connect(None) else {
-        return found;
+        return (found, None);
     };
     let root = conn.setup().roots[screen].root;
+    let root_width = u32::from(conn.setup().roots[screen].width_in_pixels);
     let atom = |name: &[u8]| {
         conn.intern_atom(false, name)
             .ok()
@@ -154,7 +157,7 @@ fn x11_windows() -> Vec<X11Window> {
         atom(b"UTF8_STRING"),
         atom(b"_GTK_FRAME_EXTENTS"),
     ) else {
-        return found;
+        return (found, Some(root_width));
     };
     // The windows of a client may sit a few levels down, inside frames the window manager adds.
     let mut stack = vec![(root, 0u8)];
@@ -183,13 +186,20 @@ fn x11_windows() -> Vec<X11Window> {
                     .map(|r| String::from_utf8_lossy(&r.value).into_owned())
                     .unwrap_or_default();
                 // left, right, top, bottom
-                let (frame_left, frame_top) = conn
+                let (frame_left, frame_right, frame_top, frame_bottom) = conn
                     .get_property(false, window, frame_atom, AtomEnum::CARDINAL, 0, 4)
                     .ok()
                     .and_then(|c| c.reply().ok())
                     .and_then(|r| r.value32().map(|v| v.collect::<Vec<u32>>()))
                     .filter(|v| v.len() == 4)
-                    .map_or((0, 0), |v| (v[0] as i32, v[2] as i32));
+                    .map_or((0, 0, 0, 0), |v| {
+                        (v[0] as i32, v[1] as i32, v[2] as i32, v[3] as i32)
+                    });
+                let (width, height) = conn
+                    .get_geometry(window)
+                    .ok()
+                    .and_then(|c| c.reply().ok())
+                    .map_or((0, 0), |g| (i32::from(g.width), i32::from(g.height)));
                 found.push(X11Window {
                     pid,
                     title,
@@ -197,6 +207,10 @@ fn x11_windows() -> Vec<X11Window> {
                     y,
                     frame_left,
                     frame_top,
+                    frame_right,
+                    frame_bottom,
+                    width,
+                    height,
                 });
             }
         }
@@ -206,7 +220,23 @@ fn x11_windows() -> Vec<X11Window> {
             }
         }
     }
-    found
+    (found, Some(root_width))
+}
+
+/// How the X server's pixels relate to the desktop: the X root's width over the width of the compositor's
+/// logical layout. `None` when there are no X windows to place, or the layout cannot be read (then X pixels are
+/// taken for desktop pixels, as they are in an X11 session).
+async fn x11_space(root_width: Option<u32>) -> Option<X11Space> {
+    let root_width = f64::from(root_width?);
+    let monitors = helper_portal::mutter::monitors().await.ok()?;
+    let logical = computer_use_core::logical_bounding_rect(&monitors)?;
+    if logical.width == 0 || root_width <= 0.0 {
+        return None;
+    }
+    Some(X11Space {
+        scale: root_width / f64::from(logical.width),
+        monitors,
+    })
 }
 
 /// What the GNOME Shell extension says about this window, as far as it can be turned into a desktop position.
@@ -369,6 +399,16 @@ async fn read_node(
     })
 }
 
+/// The window's own width in AT-SPI's units, from its extents.
+async fn window_width(conn: &AccessibilityConnection, object: &ObjectRefOwned) -> Option<i32> {
+    let acc: AccessibleProxy<'_> = object.as_accessible_proxy(conn.connection()).await.ok()?;
+    let proxies = acc.proxies().await.ok()?;
+    let component = proxies.component().await.ok()?;
+    call(component.get_extents(CoordType::Window))
+        .await
+        .map(|(_, _, width, _)| width)
+}
+
 /// The window to read: the active one, or the best match of `--app`.
 fn choose(mut windows: Vec<Window>, app: Option<&str>) -> Result<Window, String> {
     // active first, then showing, then the order AT-SPI gave
@@ -398,14 +438,21 @@ pub async fn read(app: Option<&str>, max_nodes: usize) -> Result<UiTree, String>
     );
 
     // where the window is on the desktop, if anything can tell (the X server for an X11 window)
+    let (x11_windows, root_width) = x11_windows();
     let placement = Placement {
-        x11_windows: x11_windows(),
+        x11_space: if x11_windows.iter().any(|w| Some(w.pid) == window.pid) {
+            x11_space(root_width).await
+        } else {
+            None
+        },
+        x11_windows,
         shell: shell_answer(window.pid, &window.window_name).await,
     };
     let origin = window_origin(
         &WindowFacts {
             pid: window.pid,
             title: window.window_name.clone(),
+            width: window_width(&conn, &window.object).await,
         },
         &placement,
     );
