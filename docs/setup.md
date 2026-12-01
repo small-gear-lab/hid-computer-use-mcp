@@ -430,6 +430,15 @@ and deleted, so nobody has to look at a picture of the desktop, which holds the 
 monitors here (two of them rotated, scale 1.0): every capture was the colour of its own monitor (100 % of the picture),
 and the two rotated monitors came back tall (882 x 1568 for 1080 x 1920).
 
+### Do the portal helpers start without their dialogs after a reboot?
+
+`scripts/gnome-input-check/restore_check.py INPUT_PORTAL CAPTURE_PORTAL` answers it: run it **right after logging in**,
+before anything else has started `input-portal` (the restore token is used once and replaced, so an earlier start
+would use it up). It prints the boot time, the session start and when the token file was written (a token older than the
+boot was made before it), times `input-portal`'s `hello` (a few seconds: restored from the token with no dialog; longer: a
+dialog was waiting) and one capture of `capture-portal` (about a second: the Screenshot permission in the portal's
+store is still there), and ends with a verdict line for each. It types and clicks nothing.
+
 ### The IME state on Linux (`ime_state`, fcitx5 with Mozc)
 
 `scripts/linux-ime/fcitx5-ime-state.sh` is the `ime_command` for a desktop whose input method is fcitx5 with Mozc
