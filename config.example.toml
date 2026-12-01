@@ -23,6 +23,9 @@ max_long_edge = 1568
 # device) name the helper that runs on the target. Not set and not sendinput: the tool answers that
 # it cannot be read.
 # window_list_command = ["/mnt/c/tools/input.exe", "windows"]
+# On Linux (GNOME on Wayland) it is `a11y-atspi windows`, which asks the window-locator Shell extension; the
+# program has to be allowed to list the windows once (`a11y-atspi allow --list`, docs/setup.md).
+# window_list_command = ["a11y-atspi", "windows"]
 
 # What the `ui_tree` tool runs to read the UI tree of the target as JSON (the accessibility
 # backend; also what `click` with `element_index` refers to). The server appends

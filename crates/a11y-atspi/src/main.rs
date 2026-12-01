@@ -10,8 +10,10 @@ use clap::Parser;
 #[cfg(target_os = "linux")]
 fn main() -> ExitCode {
     let args = Args::parse();
-    if args.command == Some(Command::Allow) {
-        return allow();
+    match args.command {
+        Some(Command::Allow { list }) => return allow(list),
+        Some(Command::Windows) => return windows(),
+        None => {}
     }
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -44,9 +46,61 @@ fn main() -> ExitCode {
     }
 }
 
-/// `a11y-atspi allow`: shows the extension's dialog and says what the person chose.
+/// `a11y-atspi windows`: the list of windows for `window_list_command`.
 #[cfg(target_os = "linux")]
-fn allow() -> ExitCode {
+fn windows() -> ExitCode {
+    use a11y_atspi::shell::{self, Listing};
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("a11y-atspi: cannot start the runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let result = runtime.block_on(async {
+        let connection = zbus::Connection::session()
+            .await
+            .map_err(|e| format!("cannot reach the session bus: {e}"))?;
+        let windows = match shell::list(&connection).await {
+            Listing::Windows(windows) => windows,
+            Listing::Absent => {
+                return Err("the GNOME Shell extension window-locator is not running (see docs/setup.md)".to_string())
+            }
+            Listing::NotAllowed => {
+                return Err("not allowed to list the windows: run `a11y-atspi allow --list` and answer the dialog in the Shell".to_string())
+            }
+            Listing::ConsentPending => {
+                return Err("waiting for the dialog in the Shell: answer it, then ask again".to_string())
+            }
+            Listing::Failed(why) => return Err(why),
+        };
+        let monitors = helper_portal::mutter::monitors()
+            .await
+            .map_err(|e| format!("cannot read the monitor layout: {e}"))?;
+        Ok(a11y_atspi::windows::to_output(
+            &monitors,
+            &windows,
+            a11y_atspi::windows::exe_of_process,
+        ))
+    });
+    match result.and_then(|out| serde_json::to_string(&out).map_err(|e| e.to_string())) {
+        Ok(json) => {
+            println!("{json}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("a11y-atspi: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `a11y-atspi allow [--list]`: shows the extension's dialog and says what the person chose.
+#[cfg(target_os = "linux")]
+fn allow(list: bool) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -62,7 +116,8 @@ fn allow() -> ExitCode {
             .await
             .map_err(|e| format!("cannot reach the session bus: {e}"))?;
         eprintln!("a11y-atspi: answer the dialog in the GNOME Shell (it times out in a minute)");
-        a11y_atspi::shell::request_access(&connection, std::time::Duration::from_secs(75)).await
+        a11y_atspi::shell::request_access(&connection, std::time::Duration::from_secs(75), list)
+            .await
     });
     match answer {
         Ok(state) => {

@@ -3,12 +3,14 @@
 //! The extension runs inside gnome-shell, which is the one process that knows where each window is on a
 //! Wayland desktop (`gnome-shell-extension/window-locator@small-gear-lab.com`). It answers only a program the person
 //! has allowed, and `Locate` only about a window the caller names by process and title, so this asks about the
-//! window it is reading and nothing else.
+//! window it is reading and nothing else. `List` is the exception, and a permission of its own: it tells every
+//! window with its title, so the extension asks the person about it separately, for each program.
 //!
 //! Every outcome that is not a position is a value, not an error: the tree is still worth having without one.
 
 use std::time::Duration;
 
+use serde::Deserialize;
 use tokio::time::timeout;
 use zbus::Connection;
 
@@ -39,6 +41,39 @@ pub enum Locate {
         height: i32,
     },
     /// Anything else (a timeout, an unreadable answer): the reason, for the log.
+    Failed(String),
+}
+
+/// One window of the Shell's list, in the compositor's logical pixels (the visible frame).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ShellWindow {
+    pub id: u64,
+    pub pid: u32,
+    pub title: String,
+    #[serde(default)]
+    pub class: String,
+    /// `wayland` or `x11`.
+    #[serde(default)]
+    pub client: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    #[serde(default)]
+    pub focused: bool,
+    #[serde(default)]
+    pub minimized: bool,
+}
+
+/// What came of asking for the list of windows.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Listing {
+    Absent,
+    /// The extension is there and this program may not list the windows (it may not have asked for it yet).
+    NotAllowed,
+    /// The extension has opened its dialog and waits for the person.
+    ConsentPending,
+    Windows(Vec<ShellWindow>),
     Failed(String),
 }
 
@@ -98,11 +133,49 @@ pub async fn locate(connection: &Connection, pid: u32, title: &str) -> Locate {
     }
 }
 
+/// Every window the Shell has, with its title: only for a program the person allowed to list them.
+pub async fn list(connection: &Connection) -> Listing {
+    let args = ();
+    let call = connection.call_method(Some(NAME), PATH, Some(IFACE), "List", &args);
+    match timeout(CALL, call).await {
+        Err(_) => Listing::Failed("the extension did not answer in time".into()),
+        Ok(Err(e)) => match locate_from(&e) {
+            Locate::Absent => Listing::Absent,
+            Locate::NotAllowed => Listing::NotAllowed,
+            Locate::ConsentPending => Listing::ConsentPending,
+            other => Listing::Failed(format!("{other:?}")),
+        },
+        Ok(Ok(reply)) => match reply.body().deserialize::<String>() {
+            Ok(json) => windows_from_json(&json),
+            Err(e) => Listing::Failed(format!("unreadable answer: {e}")),
+        },
+    }
+}
+
+fn windows_from_json(json: &str) -> Listing {
+    match serde_json::from_str::<Vec<ShellWindow>>(json) {
+        Ok(windows) => Listing::Windows(windows),
+        Err(e) => Listing::Failed(format!("unreadable list of windows: {e}")),
+    }
+}
+
 /// Asks the extension to allow this program: it shows its dialog in the Shell (if the program is not allowed
 /// yet) and answers `allowed`, `denied` or `pending`. The person may take a while: the call waits for them.
-pub async fn request_access(connection: &Connection, patience: Duration) -> Result<String, String> {
+/// With `list`, the dialog starts with "also list all windows" ticked, and a program that is allowed without it
+/// is asked about the listing alone; the answer is `allowed` only when the program can list afterwards
+/// (`allowed-without-list` when the person allowed it but left the box unticked).
+pub async fn request_access(
+    connection: &Connection,
+    patience: Duration,
+    list: bool,
+) -> Result<String, String> {
+    let method = if list {
+        "RequestListAccess"
+    } else {
+        "RequestAccess"
+    };
     let args = ();
-    let call = connection.call_method(Some(NAME), PATH, Some(IFACE), "RequestAccess", &args);
+    let call = connection.call_method(Some(NAME), PATH, Some(IFACE), method, &args);
     match timeout(patience, call).await {
         Err(_) => Err("no answer: the dialog in the Shell was not answered in time".into()),
         Ok(Err(e)) => match locate_from(&e) {
@@ -123,6 +196,30 @@ pub async fn request_access(connection: &Connection, patience: Duration) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_the_extension_sends_is_read() {
+        let json = r#"[{"id":7,"pid":4321,"title":"Untitled","class":"org.gnome.TextEditor","client":"wayland",
+            "x":10,"y":20,"width":800,"height":600,"focused":true,"minimized":false}]"#;
+        let Listing::Windows(windows) = windows_from_json(json) else {
+            panic!("not read");
+        };
+        assert_eq!(windows.len(), 1);
+        assert_eq!((windows[0].id, windows[0].pid), (7, 4321));
+        assert_eq!(windows[0].title, "Untitled");
+        assert!(windows[0].focused && !windows[0].minimized);
+        assert_eq!(windows_from_json("[]"), Listing::Windows(vec![]));
+    }
+
+    #[test]
+    fn a_list_that_is_not_a_list_is_a_failure_not_an_empty_list() {
+        assert!(matches!(windows_from_json("{}"), Listing::Failed(_)));
+        assert!(matches!(windows_from_json(""), Listing::Failed(_)));
+        assert!(matches!(
+            windows_from_json(r#"[{"id":1}]"#),
+            Listing::Failed(_)
+        ));
+    }
 
     #[test]
     fn the_buss_and_the_extensions_error_names_are_told_apart() {

@@ -23,7 +23,15 @@ pub struct Args {
 pub enum Command {
     /// Ask the GNOME Shell extension `window-locator` to allow this program to ask where windows are. It
     /// shows a dialog in the Shell; answer it there. Prints `allowed`, `denied` or `pending`.
-    Allow,
+    Allow {
+        /// Also ask for the list of all windows with their titles (what `windows` needs): the dialog starts
+        /// with that box ticked; the person decides. Without it, only the position of a window is asked for.
+        #[arg(long)]
+        list: bool,
+    },
+    /// Print the windows of the desktop as the JSON `window_list_command` expects (needs the extension, and
+    /// that this program was allowed to list the windows: `allow --list`).
+    Windows,
 }
 
 #[cfg(test)]
@@ -56,7 +64,15 @@ mod tests {
 
     #[test]
     fn allow_is_a_command_of_its_own() {
-        assert_eq!(parse(&["allow"]).unwrap().command, Some(Command::Allow));
+        assert_eq!(
+            parse(&["allow"]).unwrap().command,
+            Some(Command::Allow { list: false })
+        );
+        assert_eq!(
+            parse(&["allow", "--list"]).unwrap().command,
+            Some(Command::Allow { list: true })
+        );
+        assert_eq!(parse(&["windows"]).unwrap().command, Some(Command::Windows));
         assert_eq!(parse(&[]).unwrap().command, None);
         assert!(parse(&["unknown-command"]).is_err());
     }

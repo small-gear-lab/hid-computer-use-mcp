@@ -1,10 +1,11 @@
 // The decisions of the Window Locator, with no Shell and no D-Bus in them, so that they can be tested with
-// plain `gjs` (see test-policy.js): who is allowed to ask, and which window is the one that was asked about.
+// plain `gjs` (see test-policy.js): who is allowed to ask, what each one may ask, and which window is the one
+// that was asked about.
 
 export const CONFIG_VERSION = 1;
 
 export function emptyConfig() {
-    return {version: CONFIG_VERSION, allow: [], list_enabled: false};
+    return {version: CONFIG_VERSION, allow: []};
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -17,7 +18,12 @@ function validEntry(e) {
 
 /**
  * The configuration file's text as a configuration. Anything that is not understood is an empty
- * configuration (nobody allowed, no listing): a damaged file must never allow more.
+ * configuration (nobody allowed): a damaged file must never allow more.
+ *
+ * Each entry says who (`exe`, and `sha256` of the file or null for any file at that path) and whether that
+ * program may also list every window with its title (`list`, which is off unless it is exactly `true`). The
+ * `list_enabled` switch that older files carry is not read: a listing that was on for everybody is not carried
+ * over to the entries; each program is asked about again.
  */
 export function parseConfig(text) {
     let raw;
@@ -30,9 +36,14 @@ export function parseConfig(text) {
         return emptyConfig();
     return {
         version: CONFIG_VERSION,
-        allow: raw.allow.filter(validEntry).map(e => ({exe: e.exe, sha256: e.sha256})),
-        list_enabled: raw.list_enabled === true,
+        allow: raw.allow.filter(validEntry).map(e => ({exe: e.exe, sha256: e.sha256, list: e.list === true})),
     };
+}
+
+function entryOf(config, caller) {
+    if (!caller || typeof caller.exe !== 'string' || caller.exe.endsWith(' (deleted)'))
+        return undefined;
+    return config.allow.find(e => e.exe === caller.exe && (e.sha256 === null || e.sha256 === caller.sha256));
 }
 
 /**
@@ -42,16 +53,31 @@ export function parseConfig(text) {
  * A caller whose executable is gone from disk (`/proc/<pid>/exe` says "(deleted)") is not allowed.
  */
 export function isAllowed(config, caller) {
-    if (!caller || typeof caller.exe !== 'string' || caller.exe.endsWith(' (deleted)'))
-        return false;
-    return config.allow.some(e => e.exe === caller.exe && (e.sha256 === null || e.sha256 === caller.sha256));
+    return entryOf(config, caller) !== undefined;
+}
+
+/** Whether the caller is allowed and its entry also lets it list every window. */
+export function canList(config, caller) {
+    const entry = entryOf(config, caller);
+    return entry !== undefined && entry.list === true;
 }
 
 /** The configuration with the caller allowed (replacing an earlier entry for the same executable). */
-export function withAllowed(config, caller, pinHash) {
+export function withAllowed(config, caller, pinHash, list = false) {
     const allow = config.allow.filter(e => e.exe !== caller.exe);
-    allow.push({exe: caller.exe, sha256: pinHash ? caller.sha256 : null});
+    allow.push({exe: caller.exe, sha256: pinHash ? caller.sha256 : null, list: list === true});
     return {...config, allow};
+}
+
+/**
+ * The configuration with the listing allowed for a caller that is already allowed. A caller that is not
+ * allowed gets nothing from this: the listing is never a way in.
+ */
+export function withListAllowed(config, caller) {
+    const entry = entryOf(config, caller);
+    if (entry === undefined)
+        return config;
+    return {...config, allow: config.allow.map(e => (e === entry ? {...e, list: true} : e))};
 }
 
 /**
