@@ -120,8 +120,9 @@ cargo build --release -p helper-portal -p a11y-atspi -p computer-use-mcp
 ```
 
 Take the `gnome` or `gnome-via-hid` profile of `config.example.toml` (the second types and clicks through the USB
-device) and point its paths at `target/release/`. The first start shows a permission dialog or two; approve them
-once. Then register the server, for example with Claude Code:
+device) and point its paths at `target/release/`. For the USB device, set `layout` to the layout the **desktop** is set to
+(`gsettings get org.gnome.desktop.input-sources sources`: `jp` is `"jis"`), or the symbols come out as other symbols. The
+first start shows a permission dialog or two; approve them once. Then register the server, for example with Claude Code:
 
 ```sh
 claude mcp add --scope user hid-computer-use -- /path/to/hid-computer-use-mcp \

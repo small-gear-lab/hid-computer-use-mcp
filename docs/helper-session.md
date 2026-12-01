@@ -20,7 +20,9 @@ start_timeout_secs = 120   # starting the helper and its first answer (default 1
 ## Behaviour of the server side (`helper-session`)
 
 - The helper is started on first use and kept. `stderr` of the helper goes to the server's stderr
-  (a helper says there what the person has to approve).
+  (a helper says there what the person has to approve). With one server shared by several clients (`--serve`,
+  docs/setup.md section 8) that is one helper for all of them, so its permission dialog and its single-use token are
+  touched once.
 - **A request that failed is never repeated.** If the helper dies, closes its output, sends
   garbage or does not answer in time, the request fails, the helper is killed, and the **next**
   request starts a new one. A click must not happen twice.
