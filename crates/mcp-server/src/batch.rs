@@ -356,6 +356,11 @@ impl ComputerUse {
             }
         }
 
+        // After the question, and for all the steps: another client's click cannot land in the middle of a batch.
+        let _lease = match self.lease().await {
+            Ok(lease) => lease,
+            Err(e) => return finish(Err(e)),
+        };
         let on_error = p.on_error.unwrap_or_default();
         let this = self.clone();
         let steps = p.steps;

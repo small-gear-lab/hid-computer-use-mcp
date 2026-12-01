@@ -23,7 +23,7 @@ helper-session = { path = "../helper-session" }
 hid-serial = { path = "../hid-serial" }
 base64 = "0.23"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "net", "signal", "sync", "time"] }
 
 [dev-dependencies]
 rmcp = { version = "3.12.0", features = ["client", "transport-io"] }

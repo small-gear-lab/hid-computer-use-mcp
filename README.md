@@ -131,6 +131,14 @@ claude mcp add --scope user hid-computer-use -- /path/to/hid-computer-use-mcp \
 What each part needs (accessibility, the window-locator extension, the IME helper, the udev rule for the serial
 port) is in [docs/setup.md](docs/setup.md#7-ubuntu-gnome-on-wayland).
 
+### Several clients at once
+
+A client normally starts its own server, and the USB device's serial port can be opened by one process only. To share
+one setup between clients, run the server once (`hid-computer-use-mcp --serve`) and give every client
+`hid-computer-use-mcp --connect` as its command: a relay to the server over a Unix socket (a named pipe on Windows).
+Each client has its own screenshot, one action at a time drives the input, and the safeguards are shared. See
+[docs/setup.md](docs/setup.md#8-several-clients-at-once---serve-and---connect).
+
 ## Safety
 
 This gives a model control of a real machine. Run it only on machines and accounts where that
