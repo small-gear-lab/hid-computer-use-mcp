@@ -17,7 +17,7 @@ fn the_example_file_parses_and_builds_every_profile() {
     let temp = std::env::temp_dir().to_string_lossy().replace('\\', "/");
     let example = EXAMPLE.replace("/tmp/", &format!("{}/", temp.trim_end_matches('/')));
     let config = Config::parse(&example).unwrap();
-    assert_eq!(config.profiles.len(), 4);
+    assert_eq!(config.profiles.len(), 5);
     for (name, profile) in &config.profiles {
         profile.build().unwrap_or_else(|e| panic!("{name}: {e}"));
     }

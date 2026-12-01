@@ -376,4 +376,27 @@ What it does and does not do:
   the window, and the same program with a different file hash is not. The decisions are tested with
   `gjs -m gnome-shell-extension/window-locator@small-gear-lab.com/test-policy.js`.
 
+### Using the USB device on this GNOME desktop itself
+
+The device is a serial port and a keyboard and mouse at once, so it can be plugged into the machine that runs the
+server: the desktop then is the target, which is how `ui_tree` -> `click` by `element_index` -> the device -> the click
+was checked end to end (`scripts/gnome-input-check/hid_click_check.py`).
+
+- **`hid_space = "virtual_desktop"`.** On this desktop (Ubuntu 26.04, GNOME 50, Mutter) the device's absolute range
+  covers the **whole desktop**, the bounding rectangle of all monitors, not the primary monitor. With the default
+  `primary` a click aimed at the middle of a window on the primary monitor landed 396 px too low (x was right): the
+  four monitors here span (0, 0) to (4080, 2450), and the middle of the primary one (y 289 to 1369) is not the middle of
+  that. With `virtual_desktop` the click lands in the middle of the label, **0 px off** on X11 windows, full screen and
+  ordinary (`doctor` cannot tell the two apart: it reports `hid.space` as `ok` for both, because both match a monitor).
+  The `[profiles.gnome-via-hid]` example in `config.example.toml` has it.
+- **The serial port needs a group or a rule.** `/dev/ttyACM*` is `root:dialout`, mode 660. Adding yourself to
+  `dialout` works only for sessions that start after the user manager restarts: with lingering on (the user manager
+  keeps running across log-outs) a fresh log-in still has the old groups; a reboot, or a udev rule that tags the device
+  for the person at the seat, fixes that:
+  `SUBSYSTEM=="tty", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0001", TAG+="uaccess"` in
+  `/etc/udev/rules.d/70-hid-computer-use.rules`, then `sudo udevadm control --reload && sudo udevadm trigger`.
+- **Do not start the server (or `a11y-atspi`) through `sg dialout`.** A process whose group was switched is not
+  dumpable, so the Shell extension cannot read its `/proc/<pid>/exe` and answers `Failed`: no position for a Wayland
+  window, no `list_windows`.
+
 Other Linux desktops are not covered (the helpers use GNOME's Mutter for the monitor layout).

@@ -2,3 +2,7 @@
 
 # Driver build output
 drivers/mousevdesk/out/
+
+# Python bytecode (the scripts under scripts/ are run directly, and py_compile writes it)
+__pycache__/
+*.py[cod]

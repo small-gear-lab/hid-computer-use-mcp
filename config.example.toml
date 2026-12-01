@@ -137,3 +137,23 @@ start_timeout_secs = 120
 #   gsettings set org.gnome.desktop.interface toolkit-accessibility true
 # An element has a position only for a window on the X server; a native Wayland window has none yet (#49).
 # accessibility_command = ["a11y-atspi"]
+
+# The USB HID device plugged into the GNOME desktop that runs the server (docs/setup.md section 7): the portal
+# helpers look, the device clicks and types. On Mutter the device's absolute range is the WHOLE desktop (the
+# bounding rectangle of all monitors), so hid_space is "virtual_desktop", not "primary" (measured: a click aimed at
+# the middle of a window was 396 px too low with "primary", and exact with "virtual_desktop").
+[profiles.gnome-via-hid]
+max_long_edge = 1568
+accessibility_command = ["a11y-atspi"]
+window_list_command = ["a11y-atspi", "windows"]
+
+[profiles.gnome-via-hid.capture]
+backend = "session"
+command = ["capture-portal"]
+
+[profiles.gnome-via-hid.input]
+backend = "hid_serial"
+port = "/dev/serial/by-id/usb-Small_Gear_Lab_HID_computer-use_device_<serial>-if00"
+hid_space = "virtual_desktop"
+layout = "us"
+timeout_secs = 2
