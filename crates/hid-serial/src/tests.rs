@@ -295,8 +295,9 @@ fn moving_converts_desktop_pixels_into_the_device_range() {
     input(&device, HidSpace::Primary)
         .mouse_move(Point { x: 0, y: 0 })
         .unwrap();
+    // each backend is new, so each first move goes through a neighbouring position first: [nudge, move, nudge, move]
     let actions = device.actions();
-    let Action::Move(x, y) = actions[0] else {
+    let Action::Move(x, y) = actions[1] else {
         panic!()
     };
     assert!(
@@ -304,7 +305,7 @@ fn moving_converts_desktop_pixels_into_the_device_range() {
         (16385..=16400).contains(&x) && (16390..=16405).contains(&y),
         "{x},{y}"
     );
-    let Action::Move(x0, y0) = actions[1] else {
+    let Action::Move(x0, y0) = actions[3] else {
         panic!()
     };
     // the centre of the first pixel: 32767 / (2 * 1920) and 32767 / (2 * 1080)
@@ -320,13 +321,14 @@ fn the_virtual_desktop_space_spans_both_monitors() {
     hid.mouse_move(Point { x: 5759, y: 646 }).unwrap();
     // the primary monitor's origin is in the middle-left of the desktop
     hid.mouse_move(Point { x: 0, y: 0 }).unwrap();
+    // [the neighbouring position the first move goes through, the first move, the second move]
     let actions = device.actions();
-    let Action::Move(x, y) = actions[0] else {
+    let Action::Move(x, y) = actions[1] else {
         panic!()
     };
     assert!(x > 32700, "{x}");
     assert!((27000..27600).contains(&y), "{y}");
-    let Action::Move(x, y) = actions[1] else {
+    let Action::Move(x, y) = actions[2] else {
         panic!()
     };
     assert!(x < 10, "{x}");
@@ -334,6 +336,44 @@ fn the_virtual_desktop_space_spans_both_monitors() {
         (19000..20000).contains(&y),
         "the origin is 1513/2593 of the way down: {y}"
     );
+}
+
+#[test]
+fn a_move_to_the_position_last_sent_goes_through_a_neighbouring_one() {
+    // The target drops an absolute position equal to the last one, so a pointer something else has moved would not
+    // come back: the same position again is reached from one count away (measured on GNOME, with the device's last
+    // position A, the portal's pointer moved to B, and A sent again: the pointer stayed at B).
+    let device = SimulatedDevice::new();
+    let hid = input(&device, HidSpace::Primary);
+    let here = Point { x: 960, y: 540 };
+    hid.mouse_move(here).unwrap();
+    hid.mouse_move(here).unwrap();
+    let moves: Vec<(u16, u16)> = device
+        .actions()
+        .into_iter()
+        .filter_map(|a| match a {
+            Action::Move(x, y) => Some((x, y)),
+            _ => None,
+        })
+        .collect();
+    let (x, y) = moves[1];
+    // [neighbour, target] for the first move (nothing was sent yet), and again for the same target
+    assert_eq!(moves, vec![(x + 1, y), (x, y), (x + 1, y), (x, y)]);
+}
+
+#[test]
+fn a_move_to_another_position_is_a_single_move() {
+    let device = SimulatedDevice::new();
+    let hid = input(&device, HidSpace::Primary);
+    hid.mouse_move(Point { x: 960, y: 540 }).unwrap(); // nudge + move
+    hid.mouse_move(Point { x: 100, y: 100 }).unwrap(); // a change by itself: one move
+    hid.mouse_move(Point { x: 960, y: 540 }).unwrap(); // back: one move
+    let count = device
+        .actions()
+        .iter()
+        .filter(|a| matches!(a, Action::Move(..)))
+        .count();
+    assert_eq!(count, 4);
 }
 
 #[test]

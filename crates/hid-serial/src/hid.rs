@@ -1,8 +1,8 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use computer_use_core::{
     desktop_to_hid, Capabilities, CaptureBackend, Check, Error, HidSpace, InputBackend, KeyCombo,
-    MonitorReach, MouseButton, Point, PointerKind, Result,
+    MonitorReach, MouseButton, Point, PointerKind, Result, HID_MAX,
 };
 
 use crate::client::HidClient;
@@ -21,6 +21,9 @@ pub struct HidInput {
     monitors: Arc<dyn CaptureBackend>,
     hid_space: HidSpace,
     layout: Layout,
+    /// The absolute position this backend sent last (the device keeps it across runs of the server, so a
+    /// fresh backend does not know it).
+    last_abs: Mutex<Option<(u16, u16)>>,
 }
 
 impl HidInput {
@@ -31,6 +34,7 @@ impl HidInput {
             monitors,
             hid_space,
             layout: Layout::default(),
+            last_abs: Mutex::new(None),
         }
     }
 
@@ -129,7 +133,22 @@ impl InputBackend for HidInput {
             ))
         })?;
         let (x, y) = desktop_to_hid(&space, self.hid_space.place(&monitors, to));
-        self.send(Command::MouseMove { x, y })
+        // The target's pointer moves only when the absolute value it is given **changes**: the host's input
+        // layer drops a position equal to the last one, so a pointer that something else has moved since (a real
+        // mouse, the compositor, a relative move) would stay where it was put (measured on GNOME: a click aimed at
+        // the position the device had last been sent landed 21 px away, where the pointer had been left). So when
+        // the target equals the last position sent, or nothing was sent yet (the device may hold the same value
+        // from an earlier run), go through a position one count away first.
+        let mut last = self.last_abs.lock().unwrap_or_else(|e| e.into_inner());
+        if last.is_none_or(|l| l == (x, y)) {
+            self.send(Command::MouseMove {
+                x: if x < HID_MAX { x + 1 } else { x - 1 },
+                y,
+            })?;
+        }
+        self.send(Command::MouseMove { x, y })?;
+        *last = Some((x, y));
+        Ok(())
     }
 
     fn mouse_click(&self, b: MouseButton, count: u8) -> Result<()> {
