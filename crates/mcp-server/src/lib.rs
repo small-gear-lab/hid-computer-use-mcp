@@ -706,27 +706,8 @@ impl ComputerUse {
     /// system's own, not necessarily front to back. An error means this setup has no way to read it.
     #[tool(annotations(read_only_hint = true))]
     async fn list_windows(&self, Parameters(p): Parameters<ListWindowsParams>) -> CallToolResult {
-        let Some(lister) = self.windows.clone() else {
-            return finish(Err(Error::Backend(
-                "this setup cannot list the windows (the profile has no window_list_command, and its input is not the sendinput helper)"
-                    .into(),
-            )));
-        };
-        finish(
-            blocking(move || {
-                let all = lister.list()?;
-                let total = all.len();
-                let shown: Vec<_> = all
-                    .into_iter()
-                    .filter(|w| !p.focused_only.unwrap_or(false) || w.focused)
-                    .filter(|w| p.query.as_deref().is_none_or(|q| w.matches(q)))
-                    .collect();
-                Ok(text(
-                    serde_json::json!({"total": total, "windows": shown}).to_string(),
-                ))
-            })
-            .await,
-        )
+        let this = self.clone();
+        finish(blocking(move || this.exec_list_windows(p)).await)
     }
 
     /// Read the UI tree of the focused application (or `app`) from the accessibility API: roles,
@@ -739,14 +720,7 @@ impl ComputerUse {
     #[tool(annotations(read_only_hint = true))]
     async fn ui_tree(&self, Parameters(p): Parameters<UiTreeParams>) -> CallToolResult {
         let this = self.clone();
-        finish(
-            blocking(move || {
-                let max_nodes = p.max_nodes.unwrap_or(DEFAULT_UI_NODES);
-                let tree = this.read_ui_tree(p.app, p.query, p.role, max_nodes)?;
-                Ok(text(tree.to_string()))
-            })
-            .await,
-        )
+        finish(blocking(move || this.exec_ui_tree(p)).await)
     }
 
     /// Whether the input method (IME) of the window that has the keyboard focus is on, as JSON:
@@ -784,58 +758,7 @@ impl ComputerUse {
     #[tool(annotations(read_only_hint = true))]
     async fn zoom(&self, Parameters(p): Parameters<ZoomParams>) -> CallToolResult {
         let this = self.clone();
-        let zoomed = blocking(move || {
-            let latest = this.last_screenshot().ok_or_else(|| {
-                Error::InvalidArgument("take a screenshot first: zoom works on its pixels".into())
-            })?;
-            let region = Rect {
-                x: p.x,
-                y: p.y,
-                width: p.width,
-                height: p.height,
-            };
-            let source = image_rect_to_source(&latest, region).ok_or_else(|| {
-                Error::InvalidArgument(format!(
-                    "the region is outside the latest screenshot ({}x{} pixels)",
-                    latest.image.width, latest.image.height
-                ))
-            })?;
-            let shot = this.capture.capture(latest.monitor)?;
-            if shot.size != latest.source_size() {
-                return Err(Error::Backend(format!(
-                    "monitor {} changed size since the screenshot ({}x{} -> {}x{}); take a new screenshot",
-                    latest.monitor,
-                    latest.source.width,
-                    latest.source.height,
-                    shot.size.width,
-                    shot.size.height
-                )));
-            }
-            // The capture is the whole monitor; the crop is relative to its top-left.
-            let crop = Rect {
-                x: source.x - latest.source.x,
-                y: source.y - latest.source.y,
-                width: source.width,
-                height: source.height,
-            };
-            let image = fit_long_edge(
-                Size {
-                    width: crop.width,
-                    height: crop.height,
-                },
-                this.max_long_edge,
-            );
-            let png = resize::crop_and_resize_png(&shot.png, shot.size, Some(crop), image)?;
-            let meta = ScreenshotMeta {
-                monitor: latest.monitor,
-                source,
-                image,
-            };
-            *this.last_screenshot.lock().unwrap() = Some(meta);
-            Ok(picture(png, &meta))
-        })
-        .await;
-        finish(zoomed)
+        finish(blocking(move || this.exec_zoom(p)).await)
     }
 
     /// Wait for the screen to settle (up to 30 seconds), e.g. after opening something.
@@ -854,19 +777,7 @@ impl ComputerUse {
     #[tool]
     async fn mouse_move(&self, Parameters(p): Parameters<MoveParams>) -> CallToolResult {
         let this = self.clone();
-        finish(
-            blocking(move || {
-                p.after.validate()?;
-                let input = this.backend(&p.after)?;
-                let to = this.locate(&*input, Point { x: p.x, y: p.y })?;
-                input.mouse_move(to)?;
-                this.report(
-                    &p.after,
-                    text(format!("moved to desktop ({}, {})", to.x, to.y)),
-                )
-            })
-            .await,
-        )
+        finish(blocking(move || this.exec_mouse_move(p)).await)
     }
 
     /// Click (or double/triple click) at a position in the latest screenshot, or at the
@@ -874,137 +785,28 @@ impl ComputerUse {
     #[tool]
     async fn click(&self, Parameters(p): Parameters<ClickParams>) -> CallToolResult {
         let this = self.clone();
-        finish(
-            blocking(move || {
-                p.after.validate()?;
-                let input = this.backend(&p.after)?;
-                let count = p.count.unwrap_or(1);
-                if !(1..=3).contains(&count) {
-                    return Err(Error::InvalidArgument("count must be 1, 2 or 3".into()));
-                }
-                let button: MouseButton = p.button.unwrap_or(Button::Left).into();
-                let at = optional_point(p.x, p.y)?;
-                let at = match (p.element_index, at) {
-                    (Some(_), Some(_)) => {
-                        return Err(Error::InvalidArgument(
-                            "give element_index, or x and y, not both".into(),
-                        ))
-                    }
-                    (None, _) if p.snapshot_id.is_some() => {
-                        return Err(Error::InvalidArgument(
-                            "snapshot_id goes with element_index".into(),
-                        ))
-                    }
-                    (Some(index), None) => {
-                        let center = this.element_center(index, p.snapshot_id)?;
-                        this.reach_desktop(&*input, center)?;
-                        input.mouse_move(center)?;
-                        let mut message = format!("clicked {button:?} x{count} on element {index}");
-                        message.push_str(&format!(" at desktop ({}, {})", center.x, center.y));
-                        input.mouse_click(button, count)?;
-                        return this.report(&p.after, text(message));
-                    }
-                    (None, at) => at,
-                };
-                let mut message = format!("clicked {button:?} x{count}");
-                if let Some(at) = at {
-                    let to = this.locate(&*input, at)?;
-                    input.mouse_move(to)?;
-                    message.push_str(&format!(" at desktop ({}, {})", to.x, to.y));
-                }
-                input.mouse_click(button, count)?;
-                this.report(&p.after, text(message))
-            })
-            .await,
-        )
+        finish(blocking(move || this.exec_click(p)).await)
     }
 
     /// Press at one position of the latest screenshot, move, and release at another.
     #[tool]
     async fn drag(&self, Parameters(p): Parameters<DragParams>) -> CallToolResult {
         let this = self.clone();
-        finish(
-            blocking(move || {
-                p.after.validate()?;
-                let input = this.backend(&p.after)?;
-                // Resolve both ends first so a bad target cannot leave a button held down.
-                let from = this.locate(
-                    &*input,
-                    Point {
-                        x: p.from_x,
-                        y: p.from_y,
-                    },
-                )?;
-                let to = this.locate(
-                    &*input,
-                    Point {
-                        x: p.to_x,
-                        y: p.to_y,
-                    },
-                )?;
-                input.mouse_move(from)?;
-                input.mouse_button(MouseButton::Left, true)?;
-                let moved = input.mouse_move(to);
-                let released = input.mouse_button(MouseButton::Left, false);
-                moved.and(released)?;
-                this.report(
-                    &p.after,
-                    text(format!(
-                        "dragged from desktop ({}, {}) to ({}, {})",
-                        from.x, from.y, to.x, to.y
-                    )),
-                )
-            })
-            .await,
-        )
+        finish(blocking(move || this.exec_drag(p)).await)
     }
 
     /// Scroll the mouse wheel, optionally after moving to a position in the latest screenshot.
     #[tool]
     async fn scroll(&self, Parameters(p): Parameters<ScrollParams>) -> CallToolResult {
         let this = self.clone();
-        finish(
-            blocking(move || {
-                p.after.validate()?;
-                let input = this.backend(&p.after)?;
-                let (dx, dy) = (p.dx.unwrap_or(0), p.dy.unwrap_or(0));
-                if dx == 0 && dy == 0 {
-                    return Err(Error::InvalidArgument("give dx and/or dy".into()));
-                }
-                if dx.unsigned_abs() > MAX_SCROLL_NOTCHES as u32
-                    || dy.unsigned_abs() > MAX_SCROLL_NOTCHES as u32
-                {
-                    return Err(Error::InvalidArgument(format!(
-                        "scroll at most {MAX_SCROLL_NOTCHES} notches per call in each direction \
-                         (got dx={dx}, dy={dy}); call scroll again for more"
-                    )));
-                }
-                if let Some(at) = optional_point(p.x, p.y)? {
-                    input.mouse_move(this.locate(&*input, at)?)?;
-                }
-                input.scroll(dx, dy)?;
-                this.report(&p.after, text(format!("scrolled by ({dx}, {dy})")))
-            })
-            .await,
-        )
+        finish(blocking(move || this.exec_scroll(p)).await)
     }
 
     /// Type text into whatever has keyboard focus.
     #[tool]
     async fn type_text(&self, Parameters(p): Parameters<TypeTextParams>) -> CallToolResult {
         let this = self.clone();
-        finish(
-            blocking(move || {
-                p.after.validate()?;
-                let input = this.backend(&p.after)?;
-                input.type_text(&p.text)?;
-                this.report(
-                    &p.after,
-                    text(format!("typed {} characters", p.text.chars().count())),
-                )
-            })
-            .await,
-        )
+        finish(blocking(move || this.exec_type_text(p)).await)
     }
 
     /// Press a key or key combination, e.g. `enter`, `ctrl+c`, `alt+f4`, `meta+d`.
@@ -1023,10 +825,11 @@ impl ComputerUse {
             Ok(combo) => combo,
             Err(e) => return finish(Err(e)),
         };
-        let input = match self.backend(&p.after) {
-            Ok(input) => input,
-            Err(e) => return finish(Err(e)),
-        };
+        // A backend that cannot be had (an unknown `via`, a tree that cannot be read) is refused here too,
+        // before anybody is asked.
+        if let Err(e) = self.backend(&p.after) {
+            return finish(Err(e));
+        }
         // Blocked wins: the backend refuses it, and asking first would be a pointless question.
         if self.confirm_keys.contains(&combo) && !self.blocked_keys.contains(&combo) {
             if let Err(e) = self.confirm_key(&ctx, &combo).await {
@@ -1034,13 +837,238 @@ impl ComputerUse {
             }
         }
         let this = self.clone();
-        finish(
-            blocking(move || {
-                input.key(&combo)?;
-                this.report(&p.after, text(format!("pressed {combo}")))
-            })
-            .await,
+        finish(blocking(move || this.press_key(&p.after, &combo)).await)
+    }
+}
+
+impl ComputerUse {
+    // The bodies of the tools, so that a call and a step of `run_batch` do exactly the same thing.
+    pub(crate) fn exec_mouse_move(&self, p: MoveParams) -> Result<Vec<ContentBlock>, Error> {
+        let this = self;
+        p.after.validate()?;
+        let input = this.backend(&p.after)?;
+        let to = this.locate(&*input, Point { x: p.x, y: p.y })?;
+        input.mouse_move(to)?;
+        this.report(
+            &p.after,
+            text(format!("moved to desktop ({}, {})", to.x, to.y)),
         )
+    }
+
+    pub(crate) fn exec_click(&self, p: ClickParams) -> Result<Vec<ContentBlock>, Error> {
+        let this = self;
+        p.after.validate()?;
+        let input = this.backend(&p.after)?;
+        let count = p.count.unwrap_or(1);
+        if !(1..=3).contains(&count) {
+            return Err(Error::InvalidArgument("count must be 1, 2 or 3".into()));
+        }
+        let button: MouseButton = p.button.unwrap_or(Button::Left).into();
+        let at = optional_point(p.x, p.y)?;
+        let at = match (p.element_index, at) {
+            (Some(_), Some(_)) => {
+                return Err(Error::InvalidArgument(
+                    "give element_index, or x and y, not both".into(),
+                ))
+            }
+            (None, _) if p.snapshot_id.is_some() => {
+                return Err(Error::InvalidArgument(
+                    "snapshot_id goes with element_index".into(),
+                ))
+            }
+            (Some(index), None) => {
+                let center = this.element_center(index, p.snapshot_id)?;
+                this.reach_desktop(&*input, center)?;
+                input.mouse_move(center)?;
+                let mut message = format!("clicked {button:?} x{count} on element {index}");
+                message.push_str(&format!(" at desktop ({}, {})", center.x, center.y));
+                input.mouse_click(button, count)?;
+                return this.report(&p.after, text(message));
+            }
+            (None, at) => at,
+        };
+        let mut message = format!("clicked {button:?} x{count}");
+        if let Some(at) = at {
+            let to = this.locate(&*input, at)?;
+            input.mouse_move(to)?;
+            message.push_str(&format!(" at desktop ({}, {})", to.x, to.y));
+        }
+        input.mouse_click(button, count)?;
+        this.report(&p.after, text(message))
+    }
+
+    pub(crate) fn exec_drag(&self, p: DragParams) -> Result<Vec<ContentBlock>, Error> {
+        let this = self;
+        p.after.validate()?;
+        let input = this.backend(&p.after)?;
+        // Resolve both ends first so a bad target cannot leave a button held down.
+        let from = this.locate(
+            &*input,
+            Point {
+                x: p.from_x,
+                y: p.from_y,
+            },
+        )?;
+        let to = this.locate(
+            &*input,
+            Point {
+                x: p.to_x,
+                y: p.to_y,
+            },
+        )?;
+        input.mouse_move(from)?;
+        input.mouse_button(MouseButton::Left, true)?;
+        let moved = input.mouse_move(to);
+        let released = input.mouse_button(MouseButton::Left, false);
+        moved.and(released)?;
+        this.report(
+            &p.after,
+            text(format!(
+                "dragged from desktop ({}, {}) to ({}, {})",
+                from.x, from.y, to.x, to.y
+            )),
+        )
+    }
+
+    pub(crate) fn exec_scroll(&self, p: ScrollParams) -> Result<Vec<ContentBlock>, Error> {
+        let this = self;
+        p.after.validate()?;
+        let input = this.backend(&p.after)?;
+        let (dx, dy) = (p.dx.unwrap_or(0), p.dy.unwrap_or(0));
+        if dx == 0 && dy == 0 {
+            return Err(Error::InvalidArgument("give dx and/or dy".into()));
+        }
+        if dx.unsigned_abs() > MAX_SCROLL_NOTCHES as u32
+            || dy.unsigned_abs() > MAX_SCROLL_NOTCHES as u32
+        {
+            return Err(Error::InvalidArgument(format!(
+                "scroll at most {MAX_SCROLL_NOTCHES} notches per call in each direction \
+                 (got dx={dx}, dy={dy}); call scroll again for more"
+            )));
+        }
+        if let Some(at) = optional_point(p.x, p.y)? {
+            input.mouse_move(this.locate(&*input, at)?)?;
+        }
+        input.scroll(dx, dy)?;
+        this.report(&p.after, text(format!("scrolled by ({dx}, {dy})")))
+    }
+
+    pub(crate) fn exec_type_text(&self, p: TypeTextParams) -> Result<Vec<ContentBlock>, Error> {
+        let this = self;
+        p.after.validate()?;
+        let input = this.backend(&p.after)?;
+        input.type_text(&p.text)?;
+        this.report(
+            &p.after,
+            text(format!("typed {} characters", p.text.chars().count())),
+        )
+    }
+
+    pub(crate) fn exec_zoom(&self, p: ZoomParams) -> Result<Vec<ContentBlock>, Error> {
+        let this = self;
+        let latest = this.last_screenshot().ok_or_else(|| {
+            Error::InvalidArgument("take a screenshot first: zoom works on its pixels".into())
+        })?;
+        let region = Rect {
+            x: p.x,
+            y: p.y,
+            width: p.width,
+            height: p.height,
+        };
+        let source = image_rect_to_source(&latest, region).ok_or_else(|| {
+            Error::InvalidArgument(format!(
+                "the region is outside the latest screenshot ({}x{} pixels)",
+                latest.image.width, latest.image.height
+            ))
+        })?;
+        let shot = this.capture.capture(latest.monitor)?;
+        if shot.size != latest.source_size() {
+            return Err(Error::Backend(format!(
+                "monitor {} changed size since the screenshot ({}x{} -> {}x{}); take a new screenshot",
+                latest.monitor,
+                latest.source.width,
+                latest.source.height,
+                shot.size.width,
+                shot.size.height
+            )));
+        }
+        // The capture is the whole monitor; the crop is relative to its top-left.
+        let crop = Rect {
+            x: source.x - latest.source.x,
+            y: source.y - latest.source.y,
+            width: source.width,
+            height: source.height,
+        };
+        let image = fit_long_edge(
+            Size {
+                width: crop.width,
+                height: crop.height,
+            },
+            this.max_long_edge,
+        );
+        let png = resize::crop_and_resize_png(&shot.png, shot.size, Some(crop), image)?;
+        let meta = ScreenshotMeta {
+            monitor: latest.monitor,
+            source,
+            image,
+        };
+        *this.last_screenshot.lock().unwrap() = Some(meta);
+        Ok(picture(png, &meta))
+    }
+
+    pub(crate) fn exec_list_windows(
+        &self,
+        p: ListWindowsParams,
+    ) -> Result<Vec<ContentBlock>, Error> {
+        let lister = self.windows.clone().ok_or_else(|| {
+            Error::Backend(
+                "this setup cannot list the windows (the profile has no window_list_command, and its input is not the sendinput helper)"
+                    .into(),
+            )
+        })?;
+        let all = lister.list()?;
+        let total = all.len();
+        let shown: Vec<_> = all
+            .into_iter()
+            .filter(|w| !p.focused_only.unwrap_or(false) || w.focused)
+            .filter(|w| p.query.as_deref().is_none_or(|q| w.matches(q)))
+            .collect();
+        Ok(text(
+            serde_json::json!({"total": total, "windows": shown}).to_string(),
+        ))
+    }
+
+    pub(crate) fn exec_ui_tree(&self, p: UiTreeParams) -> Result<Vec<ContentBlock>, Error> {
+        let max_nodes = p.max_nodes.unwrap_or(DEFAULT_UI_NODES);
+        let tree = self.read_ui_tree(p.app, p.query, p.role, max_nodes)?;
+        Ok(text(tree.to_string()))
+    }
+
+    pub(crate) fn exec_screenshot(&self, p: ScreenshotParams) -> Result<Vec<ContentBlock>, Error> {
+        self.grab(p.monitor)
+    }
+
+    /// Presses a key combination (already parsed, and confirmed if it needed to be).
+    pub(crate) fn press_key(
+        &self,
+        after: &After,
+        combo: &KeyCombo,
+    ) -> Result<Vec<ContentBlock>, Error> {
+        after.validate()?;
+        let input = self.backend(after)?;
+        input.key(combo)?;
+        self.report(after, text(format!("pressed {combo}")))
+    }
+
+    /// The wait of the `wait` tool, for a caller that is already off the async runtime.
+    pub(crate) fn exec_wait(&self, p: WaitParams) -> Result<Vec<ContentBlock>, Error> {
+        if !(p.seconds.is_finite() && (0.0..=MAX_WAIT_SECS).contains(&p.seconds)) {
+            return Err(Error::InvalidArgument(format!(
+                "seconds must be between 0 and {MAX_WAIT_SECS}"
+            )));
+        }
+        std::thread::sleep(std::time::Duration::from_secs_f64(p.seconds));
+        Ok(text(format!("waited {} seconds", p.seconds)))
     }
 }
 
