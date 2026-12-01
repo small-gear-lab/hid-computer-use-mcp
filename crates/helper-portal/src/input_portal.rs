@@ -138,15 +138,17 @@ impl Handler for PortalInput {
                 )
                 .await
                 .map_err(|e| portal("select_devices", e))?;
+            // No persist_mode or restore_token here: for a RemoteDesktop session the portal manages
+            // persistence only through `select_devices` above (the token comes back from `start`), and
+            // refuses them on the ScreenCast side ("Remote desktop sessions cannot persist"; the
+            // documentation says they "must not be used with a remote desktop session").
             screencast
                 .select_sources(
                     &session,
                     SelectSourcesOptions::default()
                         .set_cursor_mode(CursorMode::HIDDEN)
                         .set_sources(SourceType::MONITOR)
-                        .set_multiple(true)
-                        .set_persist_mode(PersistMode::ExplicitlyRevoked)
-                        .set_restore_token(token.as_deref()),
+                        .set_multiple(true),
                 )
                 .await
                 .map_err(|e| portal("select_sources", e))?;

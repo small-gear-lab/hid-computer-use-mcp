@@ -9,8 +9,8 @@ small USB device that shows up to it as an ordinary keyboard and mouse.
 
 > **Status: early.** Screen capture and input on Windows (including from WSL2) work, and so does
 > the USB HID device (M5StickS3 firmware in `firmware/`): it has been run on a unit against a
-> Windows machine, on two monitors, with Japanese keyboard keys. On Linux/GNOME the screen capture helper has run on a real
-> session (Ubuntu, Wayland, four monitors) and the input helper has not yet; reading the IME state on Linux is not done; see the
+> Windows machine, on two monitors, with Japanese keyboard keys. On Linux/GNOME both helpers have run on a real
+> session (Ubuntu, Wayland, four monitors); reading the IME state on Linux is not done; see the
 > [issues](https://github.com/small-gear-lab/hid-computer-use-mcp/issues).
 
 ## Tools
@@ -59,7 +59,7 @@ is clicked through the input backend, so every safeguard on input applies to it 
 | --- | --- | --- |
 | Windows (also from WSL2) | `capture.exe` (command backend) | `input.exe`, `SendInput` (command backend) |
 | USB HID device | n/a (capture is separate) | `hid_serial`: the host side of the M5Stick (ESP32-S3) keyboard + mouse, protocol in [docs/protocol.md](docs/protocol.md); the firmware is in `firmware/` and has been run on a unit |
-| Linux / GNOME | `capture-portal` (Screenshot portal) | `input-portal` (RemoteDesktop portal); `capture-portal` has run on a real GNOME session (#16), `input-portal` is written, not yet run (#29) |
+| Linux / GNOME | `capture-portal` (Screenshot portal) | `input-portal` (RemoteDesktop portal); both have run on a real GNOME session (#16, #29) |
 
 The accessibility backend is a helper command that prints the UI tree as JSON
 (`accessibility_command`, format in `crates/mcp-server/src/accessibility.rs`). The server side
@@ -121,7 +121,7 @@ section; see `config.example.toml` and [docs/architecture.md](docs/architecture.
 | `command-runner` | Runs an external command with a timeout |
 | `capture-command`, `input-command` | Backends that drive helper programs |
 | `helper-session` | Backends and server loop for a resident helper (GNOME portals), see [docs/helper-session.md](docs/helper-session.md) |
-| `helper-portal` | `capture-portal` and `input-portal`: the GNOME/Wayland helpers (Screenshot and RemoteDesktop portals); `capture-portal` has run on a real session, `input-portal` not yet |
+| `helper-portal` | `capture-portal` and `input-portal`: the GNOME/Wayland helpers (Screenshot and RemoteDesktop portals); both have run on a real session |
 | `hid-serial` | The USB HID device: protocol, client, simulated device, `HidInput` backend |
 | `hid-device-core` | The device's logic as a `no_std` state machine (protocol, emergency stop, HID reports, the screen, the settings menu); runs on the chip and in host tests |
 | `capture-windows`, `input-windows` | The Windows helpers `capture.exe` and `input.exe` |
