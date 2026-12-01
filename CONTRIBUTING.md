@@ -10,6 +10,9 @@ Run the standard checks; CI runs the same ones:
 scripts/check.sh
 ```
 
+On Linux it builds every feature, including `helper-portal`'s `screencast` (a PipeWire client), so it needs
+`libpipewire-0.3-dev`, `libclang-dev` and `pkg-config` (`sudo apt install libpipewire-0.3-dev libclang-dev pkg-config`).
+
 It runs `cargo fmt --check`, `cargo clippy --all-targets --all-features -- -D warnings` and the
 tests, and when `cargo.exe` is reachable from WSL2 it repeats clippy and the tests natively on
 Windows (so `cfg(windows)` code is really compiled). Keep formatting-only changes in their own
