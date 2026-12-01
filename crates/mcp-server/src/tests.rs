@@ -1425,3 +1425,177 @@ async fn the_instructions_mention_the_ime_only_when_it_can_be_read() {
         .instructions_for_tests();
     assert!(with.contains("ime_state"), "{with}");
 }
+
+// ---- ui_tree and click by element_index ---------------------------------------------
+
+use computer_use_core::mock::MockAccessibility;
+use computer_use_core::{UiNode, UiTree};
+
+async fn rig_with_tree(input: MockInput) -> (Rig, Arc<MockAccessibility>) {
+    let a11y = Arc::new(MockAccessibility::default());
+    let for_server = a11y.clone();
+    let rig = rig_with(input, move |s| s.with_accessibility(for_server)).await;
+    (rig, a11y)
+}
+
+fn tree_json(result: &CallToolResult) -> Value {
+    serde_json::from_str(&message(result)).unwrap()
+}
+
+#[tokio::test]
+async fn ui_tree_returns_a_snapshot_and_filters_without_renumbering() {
+    let (rig, a11y) = rig_with_tree(MockInput::reaching_all()).await;
+    let all = tree_json(&rig.call("ui_tree", json!({})).await);
+    assert_eq!(all["total"], 5);
+    assert_eq!(all["nodes"].as_array().unwrap().len(), 5);
+    let first = all["snapshot_id"].as_u64().unwrap();
+
+    let buttons = tree_json(&rig.call("ui_tree", json!({"role": "BUTTON"})).await);
+    let indices: Vec<_> = buttons["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["index"].as_u64().unwrap())
+        .collect();
+    assert_eq!(indices, [2, 3], "indices are those of the whole tree");
+    assert!(buttons["snapshot_id"].as_u64().unwrap() > first);
+
+    let by_value = tree_json(&rig.call("ui_tree", json!({"query": "HELLO"})).await);
+    assert_eq!(by_value["nodes"][0]["name"], "Name");
+
+    rig.call("ui_tree", json!({"app": "Settings", "max_nodes": 2}))
+        .await;
+    let last = a11y.requests().pop().unwrap();
+    assert_eq!(last.app.as_deref(), Some("Settings"));
+    assert_eq!(last.max_nodes, 2);
+}
+
+#[tokio::test]
+async fn ui_tree_without_a_backend_or_with_a_bad_limit_is_an_error_the_model_can_read() {
+    let result = rig().await.call("ui_tree", json!({})).await;
+    assert!(is_error(&result));
+    assert!(
+        message(&result).contains("accessibility_command"),
+        "{}",
+        message(&result)
+    );
+
+    let (rig, _) = rig_with_tree(MockInput::reaching_all()).await;
+    for bad in [0, 2001] {
+        let result = rig.call("ui_tree", json!({"max_nodes": bad})).await;
+        assert!(is_error(&result), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn click_on_an_element_moves_to_its_centre_and_clicks() {
+    let (rig, _) = rig_with_tree(MockInput::reaching_all()).await;
+    let id = tree_json(&rig.call("ui_tree", json!({})).await)["snapshot_id"]
+        .as_u64()
+        .unwrap();
+    let result = rig
+        .call(
+            "click",
+            json!({"element_index": 2, "snapshot_id": id, "count": 2}),
+        )
+        .await;
+    assert!(!is_error(&result), "{}", message(&result));
+    assert_eq!(
+        rig.input.events(),
+        vec![
+            InputEvent::Move(Point { x: 850, y: 620 }),
+            InputEvent::Click(MouseButton::Left, 2)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn click_refuses_what_it_cannot_aim_at_and_sends_nothing() {
+    let (rig, a11y) = rig_with_tree(MockInput::reaching_all()).await;
+    // before any ui_tree
+    let result = rig.call("click", json!({"element_index": 2})).await;
+    assert!(is_error(&result) && message(&result).contains("ui_tree"));
+
+    let id = tree_json(&rig.call("ui_tree", json!({})).await)["snapshot_id"]
+        .as_u64()
+        .unwrap();
+    for args in [
+        json!({"element_index": 3}),                        // disabled
+        json!({"element_index": 1}),                        // no position
+        json!({"element_index": 99}),                       // no such element
+        json!({"element_index": 2, "x": 1, "y": 1}),        // both ways to aim
+        json!({"snapshot_id": id}),                         // id without an index
+        json!({"element_index": 2, "snapshot_id": id + 1}), // an id that never existed
+    ] {
+        let result = rig.call("click", args.clone()).await;
+        assert!(is_error(&result), "{args}");
+    }
+
+    // a newer snapshot makes the old id stale
+    rig.call("ui_tree", json!({})).await;
+    let result = rig
+        .call("click", json!({"element_index": 2, "snapshot_id": id}))
+        .await;
+    assert!(
+        is_error(&result) && message(&result).contains("replaced"),
+        "{}",
+        message(&result)
+    );
+    let _ = a11y;
+    assert!(rig.input.events().is_empty(), "{:?}", rig.input.events());
+}
+
+#[tokio::test]
+async fn click_on_an_element_respects_what_the_input_backend_reaches() {
+    let primary_only = MockInput::new(Capabilities {
+        monitors: MonitorReach::PrimaryOnly,
+        pointer: PointerKind::Absolute,
+        hid_space: None,
+        secure_desktop: false,
+        pre_boot: false,
+        needs_target_software: false,
+    });
+    let (rig, a11y) = rig_with_tree(primary_only).await;
+    let node = |x, y| UiNode {
+        index: 0,
+        parent: None,
+        depth: 0,
+        role: "push button".into(),
+        name: Some("far".into()),
+        description: None,
+        value: None,
+        states: vec![],
+        actions: vec![],
+        bounds: Some(computer_use_core::Rect {
+            x,
+            y,
+            width: 10,
+            height: 10,
+        }),
+    };
+    // on the 4K monitor, which this backend cannot reach
+    a11y.set_tree(UiTree {
+        nodes: vec![node(2000, -1000)],
+        truncated: false,
+    });
+    rig.call("ui_tree", json!({})).await;
+    let result = rig.call("click", json!({"element_index": 0})).await;
+    assert!(is_error(&result), "{}", message(&result));
+    // outside every monitor
+    a11y.set_tree(UiTree {
+        nodes: vec![node(-500, -500)],
+        truncated: false,
+    });
+    rig.call("ui_tree", json!({})).await;
+    let result = rig.call("click", json!({"element_index": 0})).await;
+    assert!(is_error(&result) && message(&result).contains("outside every monitor"));
+    assert!(rig.input.events().is_empty());
+}
+
+#[tokio::test]
+async fn the_instructions_mention_ui_tree_only_when_it_can_be_read() {
+    let without = rig().await.server.instructions_for_tests();
+    assert!(!without.contains("ui_tree"), "{without}");
+    let (rig, _) = rig_with_tree(MockInput::reaching_all()).await;
+    assert!(rig.server.instructions_for_tests().contains("ui_tree"));
+}

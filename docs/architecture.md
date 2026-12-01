@@ -32,6 +32,16 @@ way suits the machine being controlled:
 The server never knows which backend it has. Everything specific to one way of capturing or
 injecting lives behind a trait; everything about *what the tools mean* lives in the server.
 
+The accessibility backend is a third, read-only pillar (`AccessibilityBackend` in `core`,
+`CommandAccessibility` in `mcp-server`): the server asks it for a snapshot of the UI tree and
+keeps the latest one under a `snapshot_id`. `click` with an `element_index` resolves it to the
+centre of the element's bounds (desktop pixels), checks that the input backend reaches that
+monitor, and then sends an ordinary move and click through the input backend, so the safeguards
+apply as to any click. A snapshot that a later `ui_tree` replaced, an element that is disabled or
+has no position, and a position outside every monitor are refused before anything is sent.
+Acting through the platform's own actions (invoke, set value) would bypass the input backend, so
+it is not part of this pillar; if it is ever added it is opt-in per profile and off by default.
+
 ## Terms
 
 - **Desktop pixels**: positions on the target's virtual desktop in physical pixels. The origin

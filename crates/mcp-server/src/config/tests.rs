@@ -554,3 +554,24 @@ fn an_empty_ime_command_is_a_build_error() {
     let error = profile.build().err().expect("an error");
     assert!(error.contains("ime_command"), "{error}");
 }
+
+#[test]
+fn ui_tree_is_readable_only_when_the_profile_names_an_accessibility_command() {
+    let instructions = |toml: &str| {
+        let config = Config::parse(toml).unwrap();
+        let (_, profile) = config.profile(None).unwrap();
+        profile.build().unwrap().instructions_for_tests()
+    };
+    assert!(!instructions(ONE).contains("ui_tree"));
+    let told = format!("[profiles.only]\naccessibility_command = [\"/x/a11y\", \"tree\"]\n{ONE}");
+    assert!(instructions(&told).contains("ui_tree"));
+}
+
+#[test]
+fn an_empty_accessibility_command_is_a_build_error() {
+    let bad = format!("[profiles.only]\naccessibility_command = []\n{ONE}");
+    let config = Config::parse(&bad).unwrap();
+    let (_, profile) = config.profile(None).unwrap();
+    let error = profile.build().err().expect("an error");
+    assert!(error.contains("accessibility_command"), "{error}");
+}
