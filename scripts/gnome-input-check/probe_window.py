@@ -34,7 +34,7 @@ def emit(**event):
 class Probe(Gtk.Application):
     def __init__(self):
         # NON_UNIQUE: two test windows can be open at once (a Wayland one and an X11 one)
-        super().__init__(application_id="dev.smallgearlab.probe", flags=Gio.ApplicationFlags.NON_UNIQUE)
+        super().__init__(application_id="com.small_gear_lab.Probe", flags=Gio.ApplicationFlags.NON_UNIQUE)
 
     def do_activate(self):
         display = Gdk.Display.get_default()

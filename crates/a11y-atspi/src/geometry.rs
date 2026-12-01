@@ -8,7 +8,8 @@
 //! would send a click somewhere else. So the desktop position of an element is **the position of its window
 //! plus its position in the window**, and the position of the window comes from something that knows it:
 //!
-//! 1. the compositor (the GNOME Shell extension), which knows every window, or
+//! 1. the compositor (the GNOME Shell extension `window-locator`, which tells a program the person has
+//!    allowed where a window it names is), or
 //! 2. the X server, for a window that is on it (XWayland on a Wayland session, or an X11 session), which
 //!    knows where each of its windows is. The AT-SPI window is matched to an X window by process and title.
 //!
@@ -72,8 +73,23 @@ pub struct X11Window {
 pub struct Placement {
     /// The viewable windows on the X server that said which process they belong to.
     pub x11_windows: Vec<X11Window>,
-    /// Where the compositor says this window's content is, when something can tell (the Shell extension).
-    pub shell_origin: Option<Point>,
+    /// What the Shell extension said about this window.
+    pub shell: Shell,
+}
+
+/// What the GNOME Shell extension answered when asked where a window is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Shell {
+    /// Not asked, or no extension on the bus (not installed, not enabled): nothing to learn from it.
+    #[default]
+    Absent,
+    /// The extension is there and this program is not allowed to ask.
+    NotAllowed,
+    /// The extension is asking the person to allow this program (a dialog in the Shell).
+    ConsentPending,
+    /// The window's client area, as a desktop pixel, and the scale of the monitor it is on: what the
+    /// window's own logical pixels (and everything in it) are multiplied by.
+    Origin { point: Point, scale: f64 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,22 +100,32 @@ pub enum Source {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unknown {
-    /// A Wayland window: the compositor has not been asked, or cannot say.
+    /// A Wayland window and nothing that can say where it is (no Shell extension).
     Wayland,
     /// An X11 window that could not be told apart from the others of its process.
     Ambiguous,
+    /// The Shell extension would know, but this program is not allowed to ask.
+    ShellNotAllowed,
+    /// The Shell extension is waiting for the person to answer its dialog.
+    ShellConsentPending,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Origin {
-    Known(Point, Source),
+    /// Where the window's content starts on the desktop, where that came from, and the scale to multiply
+    /// the window's own pixels by (1 for an X11 window, which is checked at that scale only).
+    Known {
+        point: Point,
+        source: Source,
+        scale: f64,
+    },
     Unknown(Unknown),
 }
 
 impl Origin {
     pub fn point(&self) -> Option<Point> {
         match self {
-            Origin::Known(p, _) => Some(*p),
+            Origin::Known { point, .. } => Some(*point),
             Origin::Unknown(_) => None,
         }
     }
@@ -107,11 +133,22 @@ impl Origin {
     /// What to tell the model about a window whose elements have no position.
     pub fn note(&self) -> Option<&'static str> {
         match self {
-            Origin::Known(..) => None,
+            Origin::Known { .. } => None,
             Origin::Unknown(Unknown::Wayland) => Some(
-                "positions unknown: this is a Wayland window and nothing tells where it is on the desktop, so no \
-                 element has bounds and none can be clicked by index; roles, names and states are real, so find \
-                 the element here and click it by its position in a screenshot",
+                "positions unknown: this is a Wayland window and nothing tells where it is on the desktop (the \
+                 GNOME Shell extension window-locator is not running), so no element has bounds and none can be \
+                 clicked by index; roles, names and states are real, so find the element here and click it by its \
+                 position in a screenshot",
+            ),
+            Origin::Unknown(Unknown::ShellNotAllowed) => Some(
+                "positions unknown: the GNOME Shell extension window-locator knows where this window is but this \
+                 program is not allowed to ask; run `a11y-atspi allow` and answer the dialog in the Shell, then read \
+                 the tree again. Roles, names and states are real; meanwhile click by position in a screenshot",
+            ),
+            Origin::Unknown(Unknown::ShellConsentPending) => Some(
+                "positions unknown: the GNOME Shell extension window-locator is asking the person to allow this \
+                 program (a dialog in the Shell); once it is answered, read the tree again. Roles, names and states \
+                 are real; meanwhile click by position in a screenshot",
             ),
             Origin::Unknown(Unknown::Ambiguous) => Some(
                 "positions unknown: this application has several windows on the X server and this one could not \
@@ -121,13 +158,24 @@ impl Origin {
     }
 }
 
-/// Where the window is on the desktop, if that is known.
+/// Where the window is on the desktop, if that is known: from the Shell extension when it answered, else from
+/// the X server for a window on it, else not at all.
 pub fn window_origin(facts: &WindowFacts, placement: &Placement) -> Origin {
-    if let Some(p) = placement.shell_origin {
-        return Origin::Known(p, Source::Shell);
+    if let Shell::Origin { point, scale } = placement.shell {
+        return Origin::Known {
+            point,
+            source: Source::Shell,
+            scale,
+        };
     }
+    // the reason to give when the X server cannot place it either
+    let without_x11 = match placement.shell {
+        Shell::NotAllowed => Origin::Unknown(Unknown::ShellNotAllowed),
+        Shell::ConsentPending => Origin::Unknown(Unknown::ShellConsentPending),
+        _ => Origin::Unknown(Unknown::Wayland),
+    };
     let Some(pid) = facts.pid else {
-        return Origin::Unknown(Unknown::Wayland);
+        return without_x11;
     };
     let of_process: Vec<&X11Window> = placement
         .x11_windows
@@ -135,7 +183,7 @@ pub fn window_origin(facts: &WindowFacts, placement: &Placement) -> Origin {
         .filter(|w| w.pid == pid)
         .collect();
     if of_process.is_empty() {
-        return Origin::Unknown(Unknown::Wayland);
+        return without_x11;
     }
     let chosen = match of_process.as_slice() {
         [only] => Some(*only),
@@ -149,31 +197,38 @@ pub fn window_origin(facts: &WindowFacts, placement: &Placement) -> Origin {
         }
     };
     match chosen {
-        Some(w) => Origin::Known(
-            Point {
+        Some(w) => Origin::Known {
+            point: Point {
                 x: w.x + w.frame_left,
                 y: w.y + w.frame_top,
             },
-            Source::X11,
-        ),
+            source: Source::X11,
+            scale: 1.0,
+        },
         None => Origin::Unknown(Unknown::Ambiguous),
     }
 }
 
-/// The element's rectangle on the desktop: its window-relative `extents` moved by the window's origin.
-/// `None` when the window's place is unknown, the element has no position, or it has no area.
+/// The element's rectangle on the desktop: its window-relative `extents`, in the window's own pixels,
+/// multiplied by the scale of the monitor the window is on and moved by the window's origin. `None` when the
+/// window's place is unknown, the element has no position, or it has no area.
 pub fn desktop_bounds(origin: &Origin, extents: Extents) -> Option<Rect> {
-    let origin = origin.point()?;
-    if !extents.has_position() || extents.width <= 0 || extents.height <= 0 {
+    let Origin::Known { point, scale, .. } = origin else {
+        return None;
+    };
+    // a scale that is zero, negative or not a number is not one to multiply by
+    let usable_scale = scale.is_finite() && *scale > 0.0;
+    if !extents.has_position() || extents.width <= 0 || extents.height <= 0 || !usable_scale {
         return None;
     }
-    let x = i32::try_from(i64::from(origin.x) + i64::from(extents.x)).ok()?;
-    let y = i32::try_from(i64::from(origin.y) + i64::from(extents.y)).ok()?;
+    let grow = |v: i32| (f64::from(v) * scale).round();
+    let x = i32::try_from(i64::from(point.x) + grow(extents.x) as i64).ok()?;
+    let y = i32::try_from(i64::from(point.y) + grow(extents.y) as i64).ok()?;
     Some(Rect {
         x,
         y,
-        width: u32::try_from(extents.width).ok()?,
-        height: u32::try_from(extents.height).ok()?,
+        width: u32::try_from(grow(extents.width) as i64).ok()?.max(1),
+        height: u32::try_from(grow(extents.height) as i64).ok()?.max(1),
     })
 }
 
@@ -199,20 +254,31 @@ mod tests {
         }
     }
 
-    fn placement(windows: Vec<X11Window>, shell: Option<Point>) -> Placement {
+    fn placement(windows: Vec<X11Window>, shell: Shell) -> Placement {
         Placement {
             x11_windows: windows,
-            shell_origin: shell,
+            shell,
+        }
+    }
+
+    fn known(x: i32, y: i32, source: Source) -> Origin {
+        Origin::Known {
+            point: Point { x, y },
+            source,
+            scale: 1.0,
         }
     }
 
     #[test]
-    fn a_wayland_window_has_no_position() {
-        // no window of this process is on the X server
-        let p = placement(vec![x11(200, "other", 5, 5, (0, 0))], None);
+    fn a_wayland_window_with_no_extension_has_no_position() {
+        // no window of this process is on the X server and nothing else can say
+        let p = placement(vec![x11(200, "other", 5, 5, (0, 0))], Shell::Absent);
         let origin = window_origin(&facts(Some(100), "mine"), &p);
         assert_eq!(origin, Origin::Unknown(Unknown::Wayland));
-        assert!(origin.note().unwrap().contains("Wayland"));
+        assert!(origin
+            .note()
+            .unwrap()
+            .contains("window-locator is not running"));
         assert_eq!(
             window_origin(&facts(None, "mine"), &p),
             Origin::Unknown(Unknown::Wayland)
@@ -220,23 +286,40 @@ mod tests {
     }
 
     #[test]
+    fn the_reason_is_the_extensions_when_it_would_know_but_will_not_tell() {
+        for (shell, unknown, words) in [
+            (
+                Shell::NotAllowed,
+                Unknown::ShellNotAllowed,
+                "a11y-atspi allow",
+            ),
+            (
+                Shell::ConsentPending,
+                Unknown::ShellConsentPending,
+                "asking the person",
+            ),
+        ] {
+            let origin = window_origin(&facts(Some(100), "mine"), &placement(vec![], shell));
+            assert_eq!(origin, Origin::Unknown(unknown));
+            assert!(origin.note().unwrap().contains(words), "{shell:?}");
+        }
+    }
+
+    #[test]
     fn an_x11_window_takes_its_position_from_the_x_server_not_from_atspi() {
         // measured: a GTK 4 window at (1080, 1369) on XWayland said (0, 0) to AT-SPI
-        let p = placement(vec![x11(200, "probe", 1080, 1369, (0, 0))], None);
+        let p = placement(vec![x11(200, "probe", 1080, 1369, (0, 0))], Shell::Absent);
         let origin = window_origin(&facts(Some(200), "probe"), &p);
-        assert_eq!(
-            origin,
-            Origin::Known(Point { x: 1080, y: 1369 }, Source::X11)
-        );
+        assert_eq!(origin, known(1080, 1369, Source::X11));
         assert_eq!(origin.note(), None);
     }
 
     #[test]
     fn the_shadow_a_gtk_window_leaves_inside_its_x_window_is_skipped() {
         // the X window is 38 px left of and 26 px above the window AT-SPI describes
-        let p = placement(vec![x11(200, "editor", 100, 50, (38, 26))], None);
+        let p = placement(vec![x11(200, "editor", 100, 50, (38, 26))], Shell::Absent);
         let origin = window_origin(&facts(Some(200), "editor"), &p);
-        assert_eq!(origin, Origin::Known(Point { x: 138, y: 76 }, Source::X11));
+        assert_eq!(origin, known(138, 76, Source::X11));
     }
 
     #[test]
@@ -248,11 +331,11 @@ mod tests {
                 x11(200, "same", 900, 0, (0, 0)),
                 x11(200, "same", 0, 900, (0, 0)),
             ],
-            None,
+            Shell::Absent,
         );
         assert_eq!(
             window_origin(&facts(Some(200), "two"), &p),
-            Origin::Known(Point { x: 500, y: 500 }, Source::X11)
+            known(500, 500, Source::X11)
         );
         // two windows with the same title, or a title that matches none: not guessed
         for title in ["same", "nothing like it"] {
@@ -263,20 +346,36 @@ mod tests {
     }
 
     #[test]
-    fn what_the_compositor_says_wins() {
-        let shell = Some(Point { x: 1080, y: 289 });
+    fn what_the_compositor_says_wins_and_brings_its_scale() {
+        let shell = Shell::Origin {
+            point: Point { x: 1375, y: 650 },
+            scale: 1.25,
+        };
         let p = placement(vec![x11(200, "probe", 7, 7, (0, 0))], shell);
         for pid in [Some(100), Some(200), None] {
             assert_eq!(
                 window_origin(&facts(pid, "probe"), &p),
-                Origin::Known(Point { x: 1080, y: 289 }, Source::Shell)
+                Origin::Known {
+                    point: Point { x: 1375, y: 650 },
+                    source: Source::Shell,
+                    scale: 1.25,
+                }
             );
         }
     }
 
     #[test]
+    fn the_x_server_still_places_a_window_the_extension_will_not_tell_about() {
+        let p = placement(vec![x11(200, "probe", 10, 20, (0, 0))], Shell::NotAllowed);
+        assert_eq!(
+            window_origin(&facts(Some(200), "probe"), &p),
+            known(10, 20, Source::X11)
+        );
+    }
+
+    #[test]
     fn an_element_is_its_windows_origin_plus_its_place_in_the_window() {
-        let origin = Origin::Known(Point { x: 1080, y: 289 }, Source::Shell);
+        let origin = known(1080, 289, Source::Shell);
         let rect = desktop_bounds(
             &origin,
             Extents {
@@ -292,9 +391,8 @@ mod tests {
             (1090, 309, 100, 30)
         );
         // a window on a monitor above the primary has a negative origin
-        let above = Origin::Known(Point { x: 0, y: -1080 }, Source::X11);
         let rect = desktop_bounds(
-            &above,
+            &known(0, -1080, Source::X11),
             Extents {
                 x: 5,
                 y: 5,
@@ -307,8 +405,32 @@ mod tests {
     }
 
     #[test]
+    fn at_a_fractional_scale_the_place_and_the_size_in_the_window_are_scaled_too() {
+        let origin = Origin::Known {
+            point: Point { x: 1375, y: 650 },
+            source: Source::Shell,
+            scale: 1.25,
+        };
+        // 40 and 80 window pixels in, 100 x 30 big: 50 and 100 desktop pixels in, 125 x 38 big (37.5 rounds up)
+        let rect = desktop_bounds(
+            &origin,
+            Extents {
+                x: 40,
+                y: 80,
+                width: 100,
+                height: 30,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            (rect.x, rect.y, rect.width, rect.height),
+            (1425, 750, 125, 38)
+        );
+    }
+
+    #[test]
     fn an_element_without_a_place_or_an_area_has_no_bounds() {
-        let known = Origin::Known(Point { x: 0, y: 0 }, Source::X11);
+        let known1 = known(0, 0, Source::X11);
         let unknown = Origin::Unknown(Unknown::Wayland);
         let ext = |x, y, width, height| Extents {
             x,
@@ -318,14 +440,19 @@ mod tests {
         };
         assert!(desktop_bounds(&unknown, ext(1, 1, 10, 10)).is_none());
         assert!(desktop_bounds(
-            &known,
+            &known1,
             ext(NO_POSITION, NO_POSITION, NO_POSITION, NO_POSITION)
         )
         .is_none());
-        assert!(desktop_bounds(&known, ext(1, 1, 0, 10)).is_none());
-        assert!(desktop_bounds(&known, ext(1, 1, 10, -1)).is_none());
-        // the sum does not wrap
-        let far = Origin::Known(Point { x: i32::MAX, y: 0 }, Source::X11);
-        assert!(desktop_bounds(&far, ext(10, 0, 5, 5)).is_none());
+        assert!(desktop_bounds(&known1, ext(1, 1, 0, 10)).is_none());
+        assert!(desktop_bounds(&known1, ext(1, 1, 10, -1)).is_none());
+        // the sum does not wrap, and a scale that is not positive is not used
+        assert!(desktop_bounds(&known(i32::MAX, 0, Source::X11), ext(10, 0, 5, 5)).is_none());
+        let broken = Origin::Known {
+            point: Point { x: 0, y: 0 },
+            source: Source::Shell,
+            scale: 0.0,
+        };
+        assert!(desktop_bounds(&broken, ext(1, 1, 10, 10)).is_none());
     }
 }

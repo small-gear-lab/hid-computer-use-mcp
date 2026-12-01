@@ -1,0 +1,7 @@
+{
+  "uuid": "window-locator@small-gear-lab.com",
+  "name": "Window Locator",
+  "description": "Tells the programs you have allowed where a window is on the desktop. Off unless you turn it on; answers nobody else.",
+  "shell-version": ["50"],
+  "version": 1
+}
