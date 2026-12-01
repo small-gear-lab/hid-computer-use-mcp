@@ -2,7 +2,7 @@
 
 What works today: capturing and controlling a **Windows** machine, either from a process on
 that machine or from WSL2 on it, and the **USB HID device** (M5StickS3) as an input backend
-(section 6). Ubuntu (GNOME/Wayland): `capture-portal` has run on a real session, `input-portal` is written but not yet run (section 7).
+(section 6). Ubuntu (GNOME/Wayland): both helpers have run on a real session (section 7).
 
 ## What you need
 
@@ -206,9 +206,23 @@ needs nothing but the cable.
 
 ## 7. Ubuntu (GNOME on Wayland)
 
-**Status.** `capture-portal` has run on a real session (Ubuntu 26.04, GNOME 50.1, Wayland, four 1920x1080
-monitors at scale 1, two of them rotated by 90): see below. `input-portal` is written and compiled, not yet run
-(issue #29 lists the open points).
+**Status.** Both helpers have run on a real session (Ubuntu 26.04, GNOME 50.1, Wayland, four 1920x1080
+monitors, two of them rotated by 90; `capture-portal` also with one monitor at 1.25): see below.
+
+What the first real run of `input-portal` showed (issue #29), checked with a full-screen test window on each
+monitor that logs what it receives (`scripts/gnome-input-check/`):
+
+- It first failed to start: the ScreenCast `select_sources` call was given `persist_mode` and `restore_token`,
+  and the portal answered "Remote desktop sessions cannot persist". For a RemoteDesktop session persistence is
+  set in `select_devices` only (the documentation says the ScreenCast options "must not be used with a remote
+  desktop session"), and the token comes back from `start`, once. Fixed.
+- The permission dialog shows **once** (turn remote control on and share all monitors). The helper keeps the
+  token (mode 0600), and the next start restored the session in 0.0 s with **no dialog**.
+- All four monitors are reachable. The pointer lands exactly where aimed (0.00 logical pixels off, rotated
+  monitors included); left, right, double and triple clicks arrive with the right button and count; discrete
+  scrolling goes the right way (`dy` > 0 down, `dx` > 0 right, one event per notch); `type` and `key` arrive
+  (`a`, `b`, `Return`, `Ctrl`+`a`). Not yet checked with input: a monitor at a fractional scale (the arithmetic is
+  unit-tested; every monitor was at 1.0 for this run), and the Japanese keys.
 
 What the first real run of `capture-portal` showed:
 
@@ -236,8 +250,8 @@ What the first real run of `capture-portal` showed:
    libraries): `cargo build --release -p helper-portal`. Put `capture-portal` and `input-portal`
    (in `target/release/`) on the `PATH`, or give their full paths in the profile.
 2. Use the `gnome` profile of `config.example.toml`.
-3. The first `input-portal` start shows the RemoteDesktop permission dialog (it also asks which
-   screens to share: choose all of them). Approve once. The helper keeps the token the portal
+3. The first `input-portal` start shows the RemoteDesktop permission dialog (turn remote control on; it also
+   asks which screens to share: choose all of them). Approve once. The helper keeps the token the portal
    returns in `$XDG_STATE_HOME/hid-computer-use-mcp/portal-restore-token` (mode 0600) and uses it
    next time, which should skip the dialog. It can come back (monitors changed, permission
    withdrawn, some GNOME versions); that is reported on the helper's stderr, never bypassed.
@@ -257,5 +271,10 @@ busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/
 busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.Screenshot | grep -i version
 gdbus call --session --dest org.gnome.Mutter.DisplayConfig --object-path /org/gnome/Mutter/DisplayConfig --method org.gnome.Mutter.DisplayConfig.GetCurrentState
 ```
+
+To check input on a monitor-by-monitor basis, run `scripts/gnome-input-check/input_check.py` from a session you
+are sitting at (see its header): it opens a test window on each monitor, moves the pointer, clicks, scrolls and
+types into it, and compares what the window received with what was aimed at. It never sends a click before the
+window has seen the pointer, and never types unless the window is the active one.
 
 Other Linux desktops are not covered (the helpers use GNOME's Mutter for the monitor layout).
