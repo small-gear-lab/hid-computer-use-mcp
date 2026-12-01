@@ -251,15 +251,17 @@ export default class WindowLocator extends Extension {
             text: 'Allow this program to read where windows are on the desktop?\n\n' +
                 `${caller.exe}\nSHA-256 ${caller.sha256.slice(0, 16)}…\n\n` +
                 'It is told the position of a window it already knows (by process and title). It is not shown ' +
-                'the contents of any window nor a list of them.',
+                'the contents of any window nor a list of them.\n\n' +
+                'Allow path: this file, whatever build it is later replaced with.\n' +
+                'Allow build: only this exact build (checked by SHA-256).',
             style: 'max-width: 36em;',
         });
         label.clutter_text.line_wrap = true;
         dialog.contentLayout.add_child(label);
         dialog.setButtons([
             {label: 'Deny', action: () => finish('deny'), key: Clutter.KEY_Escape},
-            {label: 'Allow this path (any build)', action: () => finish('path')},
-            {label: 'Allow this exact build', action: () => finish('build'), default: true},
+            {label: 'Allow path', action: () => finish('path')},
+            {label: 'Allow build', action: () => finish('build'), default: true},
         ]);
         timeout = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, DIALOG_SECONDS, () => {
             timeout = 0;

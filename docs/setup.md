@@ -334,7 +334,7 @@ What it does and does not do:
 
 - **Who may ask.** The extension asks the bus which process is calling (`GetConnectionCredentials`), resolves its
   executable and the SHA-256 of that file, and answers only an allowed one. The first call of an unknown program opens a
-  dialog in the Shell (*Allow this exact build* / *Allow this path (any build)* / *Deny*; no answer in a minute is a
+  dialog in the Shell (*Allow build* / *Allow path* / *Deny*; no answer in a minute is a
   *Deny*, and a *Deny* is not asked again for ten minutes). What is allowed is kept in
   `~/.config/hid-computer-use-mcp/window-locator.json` (0600; it can be edited by hand for a machine nobody sits at).
   An exact build stops being allowed when the file changes, so rebuilding asks again; *this path* does not.
