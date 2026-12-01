@@ -476,11 +476,37 @@ with a text field, typing `ka`:
 | 英数 (`eisu`) | **2** | **`ka`** (direct input) |
 | ひらがな (`katakanahiragana`) | 2 | `か` |
 
-So **1 is "off"** (the script prints `{"open":false}`) and **2 is "on or direct input"** (the script prints `null`: the
-tool then tells the model to type a letter and look at the result). Nothing else is readable: `fcitx5-remote` has no
-more, the controller's `CurrentInputMethodInfo` has a fixed label, `DebugInfo` is the same in every mode, and no panel
-(kimpanel) is in use with the Wayland IM, so no mode is sent to one. The 半角/全角 key is the fcitx5 trigger key here, and
-the Eisu and Hiragana keys are Mozc's. Plain IBus with Mozc, without fcitx5, is out of scope (#31).
+So with an unpatched Mozc **1 is "off"** (the script prints `{"open":false}`) and **2 is "on or direct input"** (the script prints
+`null`: the tool then tells the model to type a letter and look at the result). Nothing else is readable from outside:
+`fcitx5-remote` has no more, the controller's `CurrentInputMethodInfo` has a fixed label, `DebugInfo` is the same in every
+mode, and no panel (kimpanel) is in use with the Wayland IM, so no mode is sent to one. (fcitx5's `kimpanel` addon would
+send the mode to `org.kde.impanel`, which the `kimpanel@kde.org` Shell extension owns here, but with a Wayland IM it made
+the IBus popup and fcitx5's own popup compete and appear in odd places, so it is switched off.) The 半角/全角 key is the
+fcitx5 trigger key here (it switches fcitx5 between active and inactive; Mozc's own mode stays), and the Eisu and Hiragana
+keys are Mozc's.
+
+**With a patched Mozc the mode can be read.** Mozc's fcitx5 engine knows its mode (`MozcState::GetCompositionMode`, per
+input context) and tells it only to fcitx5's own user interface. `scripts/linux-ime/mozc-publish-composition-mode.patch`
+makes `MozcEngine` also write the name of the mode (`mozc-mode-hiragana`, `mozc-mode-direct`, ...) to
+`$XDG_RUNTIME_DIR/fcitx5-mozc-mode` when the mode changes and when an input context takes the focus. Add it to the Debian
+packaging of `fcitx5-mozc` as the last quilt patch (it applies to Mozc 3.35.6354 with `0001-Support-fcitx.patch` of
+phoepsilonix/mozc-deb, and the packaging's `build.sh build` picks it up from `debian/patches/series`). With it the script
+prints on for Hiragana and the Katakana modes, and off for Direct and the two ASCII modes, which type letters as they are.
+Measured on that build (`scripts/gnome-input-check/ime_mode_file_check.py`, the keys sent through `input-portal` to a test
+window with a text field):
+
+| after | `fcitx5-remote` | mode file |
+|---|---|---|
+| (the window takes the focus, IME off) | 1 | `hiragana` |
+| 半角/全角 | 2 | `hiragana` |
+| 英数 (`eisu`) | 2 | `alpha_half` |
+| ひらがな (`katakanahiragana`) | 2 | `hiragana` |
+| 半角/全角 | 1 | `hiragana` |
+
+and with 2 and `hiragana`, typing `ka` gave か. So the two together are the answer: `fcitx5-remote` says whether fcitx5 passes
+keys to Mozc, and the file says what Mozc then does with them. The file belongs to the input context that last took the
+focus or changed its mode; after fcitx5 is restarted it does not exist again until that happens, and the script then says
+`unknown`, as it does for an unpatched Mozc. Plain IBus with Mozc, without fcitx5, is out of scope (#31).
 
 ### The experimental features these measurements were made with
 
