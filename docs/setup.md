@@ -244,8 +244,11 @@ What the first real run of `capture-portal` showed:
   probe_screencast`, same session and stored token as `input-portal`, so no dialog): each monitor has a stream at
   its own resolution, and a frame arrives in about 0.1-0.2 s, but **only when the monitor's picture changes**; a
   monitor with nothing moving sent none in 15 s, six times over. So reading one frame on demand cannot replace
-  the Screenshot portal alone. A resident consumer that keeps the latest frame, with the portal as the fallback
-  until the first frame arrives, could make fractional scales fast; it is not built (issue #16).
+  the Screenshot portal alone. Drawing the pointer into the stream (`--cursor embedded`) and moving it by a pixel
+  (`--nudge`) did make a still monitor send a frame (4 of 4, the current picture, 0.1-0.2 s after the move), but
+  only for the monitor the pointer is on, with the pointer in the picture, and it needs input rights. A resident
+  consumer that keeps the latest frame, with the portal as the fallback for a monitor that has sent none, could
+  make fractional scales fast; it is not built (issue #16).
 - A monitor that is **rotated** shows its mode on its side. Mutter reports the mode (1920x1080) and a
   `transform` (1 = 90) separately, and the helper used to ignore the transform, which made the desktop look
   wider than the picture and every capture fail. The values are Mutter's own (`gdctl`): 0 normal, 1 = 90,
