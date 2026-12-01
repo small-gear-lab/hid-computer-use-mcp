@@ -326,8 +326,8 @@ What a real run showed (Ubuntu 26.04, GNOME 50.1, Wayland):
   and `probe_ui.py`): an `element_index` of a snapshot that a later `ui_tree` replaced is refused; the indices of the
   tree that `include_tree` returns work at once. The tree that comes back with `settle_ms` 0 is read **before** the
   window has updated: a window that changes its UI at once still showed the old tree, and 50 ms was enough for it. A
-  window that changes after a delay needs `settle_ms` longer than the delay. So pass `settle_ms` (100 is a safe start)
-  with `include_tree`. `ui_tree` takes 0.03 s on a small window, a click with its tree 0.16 to 0.26 s plus `settle_ms`.
+  window that changes after a delay needs `settle_ms` longer than the delay. So `include_tree` waits 100 ms by default
+  when no `settle_ms` is given (0 reads at once), and a slow window needs a `settle_ms` of its own. `ui_tree` takes 0.03 s on a small window, a click with its tree 0.16 to 0.26 s plus `settle_ms`.
 
 ### Positions for Wayland windows: the GNOME Shell extension (`window-locator`)
 

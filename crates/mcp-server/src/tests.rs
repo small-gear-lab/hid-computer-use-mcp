@@ -1602,6 +1602,24 @@ async fn the_instructions_mention_ui_tree_only_when_it_can_be_read() {
 
 // ---- include_tree after an action ---------------------------------------------------
 
+#[test]
+fn the_tree_is_read_after_a_short_wait_unless_the_caller_says_otherwise() {
+    let after = |settle_ms: Option<u32>, include_tree: Option<bool>| After {
+        settle_ms,
+        include_tree,
+        ..After::default()
+    };
+    // nothing asked: no wait, as before
+    assert_eq!(after(None, None).settle(), 0);
+    assert_eq!(after(Some(250), None).settle(), 250);
+    // the tree is read a moment after the action, because an application has not updated it the instant after
+    assert_eq!(after(None, Some(true)).settle(), DEFAULT_TREE_SETTLE_MS);
+    assert_eq!(after(None, Some(false)).settle(), 0);
+    // what the caller says wins, 0 included
+    assert_eq!(after(Some(0), Some(true)).settle(), 0);
+    assert_eq!(after(Some(600), Some(true)).settle(), 600);
+}
+
 /// The text blocks of a result, parsed as JSON where they are JSON.
 fn json_blocks(result: &CallToolResult) -> Vec<Value> {
     content(result)

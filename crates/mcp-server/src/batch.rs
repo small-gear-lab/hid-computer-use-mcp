@@ -131,7 +131,7 @@ impl Step {
 }
 
 fn settle(after: &crate::After) -> f64 {
-    f64::from(after.settle_ms.unwrap_or(0)) / 1000.0
+    f64::from(after.settle()) / 1000.0
 }
 
 /// What to do when a step fails.

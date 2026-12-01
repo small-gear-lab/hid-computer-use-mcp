@@ -93,7 +93,10 @@ pub struct WaitParams {
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct After {
     /// Wait this many milliseconds after the action (at most 10000), e.g. for a window to
-    /// open. Defaults to 0.
+    /// open. Defaults to 0, or to 100 with `include_tree`: an application has not updated its
+    /// UI tree the instant after it has changed its window (measured: a tree read at once still
+    /// showed the old window, and 50 ms was enough for one that updates at once), and one that
+    /// changes after a delay needs a `settle_ms` longer than the delay. Pass 0 to read at once.
     pub settle_ms: Option<u32>,
     /// Also return a fresh screenshot of the same monitor, taken after `settle_ms`. Click
     /// coordinates then refer to it. Defaults to false.
@@ -135,7 +138,20 @@ pub const MAX_SCROLL_NOTCHES: i32 = 200;
 /// The longest `settle_ms` accepted.
 pub const MAX_SETTLE_MS: u32 = 10_000;
 
+/// The wait after an action when the UI tree is asked for (`include_tree`) and no `settle_ms` was given.
+pub const DEFAULT_TREE_SETTLE_MS: u32 = 100;
+
 impl After {
+    /// How long to wait after the action: `settle_ms` when given, else [`DEFAULT_TREE_SETTLE_MS`] if the UI tree is
+    /// asked for, else nothing.
+    pub fn settle(&self) -> u32 {
+        match (self.settle_ms, self.include_tree) {
+            (Some(ms), _) => ms,
+            (None, Some(true)) => DEFAULT_TREE_SETTLE_MS,
+            (None, _) => 0,
+        }
+    }
+
     fn validate(&self) -> Result<(), Error> {
         match self.settle_ms {
             Some(ms) if ms > MAX_SETTLE_MS => Err(Error::InvalidArgument(format!(
@@ -601,8 +617,8 @@ impl ComputerUse {
         after: &After,
         mut content: Vec<ContentBlock>,
     ) -> Result<Vec<ContentBlock>, Error> {
-        if let Some(ms) = after.settle_ms.filter(|ms| *ms > 0) {
-            std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+        if let Some(ms) = Some(after.settle()).filter(|ms| *ms > 0) {
+            std::thread::sleep(std::time::Duration::from_millis(u64::from(ms)));
         }
         if after.return_screenshot == Some(true) {
             let monitor = self.last_screenshot().map(|m| m.monitor);
