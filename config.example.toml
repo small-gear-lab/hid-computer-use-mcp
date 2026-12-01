@@ -111,7 +111,7 @@ list_command = ["/mnt/c/tools/capture.exe", "--list"]
 [profiles.windows-via-hid.input]
 backend = "hid_serial"
 port = "/dev/ttyACM0"
-hid_space = "primary"   # or "virtual_desktop", or { monitor = 1 }
+hid_space = "primary"   # or "virtual_desktop", "logical_desktop" (GNOME), or { monitor = 1 }
 # The keyboard layout the target is set to: "us" (default) or "jis". It decides which key
 # types each symbol, so a wrong choice types the wrong characters.
 layout = "us"
@@ -139,7 +139,8 @@ start_timeout_secs = 120
 
 # The UI tree (the `ui_tree` tool). Needs accessibility turned on once:
 #   gsettings set org.gnome.desktop.interface toolkit-accessibility true
-# An element has a position only for a window on the X server; a native Wayland window has none yet (#49).
+# An element has a position for a window on the X server, and for a native Wayland window when the window-locator
+# Shell extension is installed and a11y-atspi is allowed to ask it (docs/setup.md, "The UI tree on GNOME").
 # accessibility_command = ["a11y-atspi"]
 
 # The USB HID device plugged into the GNOME desktop that runs the server (docs/setup.md section 7): the portal

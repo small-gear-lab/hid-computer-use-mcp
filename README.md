@@ -9,8 +9,10 @@ small USB device that shows up to it as an ordinary keyboard and mouse.
 
 > **Status: early.** Screen capture and input on Windows (including from WSL2) work, and so does
 > the USB HID device (M5StickS3 firmware in `firmware/`): it has been run on a unit against a
-> Windows machine, on two monitors, with Japanese keyboard keys. On Linux/GNOME both helpers have run on a real
-> session (Ubuntu, Wayland, four monitors); reading the IME state on Linux is not done; see the
+> Windows machine, on two monitors, with Japanese keyboard keys. On Linux/GNOME (Ubuntu 26.04, Wayland, four
+> monitors) capture, input (the RemoteDesktop portal or the USB device), the UI tree with the positions of Wayland
+> windows, the window list and, for fcitx5 with Mozc, whether the IME is off have all run on a real session. What
+> has not run on a real Windows session is listed in the
 > [issues](https://github.com/small-gear-lab/hid-computer-use-mcp/issues).
 
 ## Tools
@@ -24,7 +26,7 @@ small USB device that shows up to it as an ordinary keyboard and mouse.
 | `type_text`, `key` | Type text; press `enter`, `ctrl+c`, `alt+f4`, `meta+d`, ... |
 | `run_batch` | Up to 20 of the steps above (and `wait`, `screenshot`, `zoom`, `ui_tree`, `list_windows`) in one call, with an `intent` and, for a key that needs confirmation, a purpose; a person approves the whole batch once. `on_error` chooses between stopping at a failed step and going on |
 | `doctor` | A read-only check that the setup works, without sending any input: the monitors, what each input reaches, whether a monitor can really be grabbed (one is, and the picture is dropped), whether the USB device answers and its emergency stop is released, whether the stop file is engaged, whether the focused window is allowed, and whether the helpers on the target (IME, window list, UI tree) answer |
-| `list_windows` | The windows of the target machine: title, executable, class, position, which one has the focus, whether it is minimized or elevated (read on the target; Windows with the `sendinput` helper, or a `window_list_command`) |
+| `list_windows` | The windows of the target machine: title, executable, class, position, which one has the focus, whether it is minimized or elevated (read on the target; Windows with the `sendinput` helper, or a `window_list_command`; on GNOME `a11y-atspi windows`) |
 | `ui_tree` | The UI tree of the focused application (or `app`) from the accessibility API: roles, names, states, actions and positions, with a `snapshot_id`; filter with `query` / `role` (needs an `accessibility_command`, see below) |
 | `ime_state` | Whether the focused window's IME is on, off or unknown (read on the target; Windows with the `sendinput` helper, or an `ime_command`; on Linux `scripts/linux-ime/fcitx5-ime-state.sh` for fcitx5 with Mozc, which knows `off`) |
 | `wait` | Wait up to 30 s for the screen to settle |
@@ -60,16 +62,17 @@ is clicked through the input backend, so every safeguard on input applies to it 
 | --- | --- | --- |
 | Windows (also from WSL2) | `capture.exe` (command backend) | `input.exe`, `SendInput` (command backend) |
 | USB HID device | n/a (capture is separate) | `hid_serial`: the host side of the M5Stick (ESP32-S3) keyboard + mouse, protocol in [docs/protocol.md](docs/protocol.md); the firmware is in `firmware/` and has been run on a unit |
-| Linux / GNOME | `capture-portal` (Screenshot portal; optionally a resident ScreenCast stream, `--screencast`, about 0.1 s a capture) | `input-portal` (RemoteDesktop portal); both have run on a real GNOME session (#16, #29, #67) |
+| Linux / GNOME | `capture-portal` (Screenshot portal; optionally a resident ScreenCast stream, `--screencast`, about 0.1 s a capture) | `input-portal` (RemoteDesktop portal), or the USB device plugged into the same machine; all have run on a real GNOME session (#16, #29, #67) |
 
 The accessibility backend is a helper command that prints the UI tree as JSON
 (`accessibility_command`, format in `crates/mcp-server/src/accessibility.rs`). The server side
 (`ui_tree`, `click` by `element_index`) is done and tested against a mock. The Windows helper
 (`input.exe tree`, UI Automation) is written and compiles, but **has not run on a real Windows
 session** ([#34](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/34)). The Linux helper (`a11y-atspi`, AT-SPI) has
-run on a real GNOME session: it gives an element a position only when it can know it (an X11 window, from the X server),
-and none for a native Wayland window until a GNOME Shell extension can say where the window is
-([#49](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/49)).
+run on a real GNOME session: it gives an element a position only when it can know it: for an X11 window from the X server,
+and for a native Wayland window from a small GNOME Shell extension (`window-locator`) that tells the programs you
+allow where a window is ([docs/setup.md](docs/setup.md#the-ui-tree-on-gnome-at-spi)); without it a Wayland window's
+elements have no position.
 
 `SendInput` reaches every monitor but, like any injected input, not the UAC prompt, the sign-in
 screen or elevated windows. A real HID device reaches those and works on any operating system,
@@ -106,6 +109,27 @@ and an input backend. `--profile` / `HID_COMPUTER_USE_PROFILE` chooses one, else
 `default_profile`. Unknown keys are errors. The `look-only` profile in the example refuses all
 input.
 
+## Quick start (Linux, GNOME on Wayland)
+
+Build the helpers and the server on the machine itself (add `--features screencast` to `helper-portal` for the
+faster capture; it needs `libpipewire-0.3-dev` and `libclang-dev`):
+
+```sh
+cargo build --release -p helper-portal -p a11y-atspi -p computer-use-mcp
+```
+
+Take the `gnome` or `gnome-via-hid` profile of `config.example.toml` (the second types and clicks through the USB
+device) and point its paths at `target/release/`. The first start shows a permission dialog or two; approve them
+once. Then register the server, for example with Claude Code:
+
+```sh
+claude mcp add --scope user hid-computer-use -- /path/to/hid-computer-use-mcp \
+  --config ~/.config/hid-computer-use-mcp/config.toml --profile gnome-via-hid
+```
+
+What each part needs (accessibility, the window-locator extension, the IME helper, the udev rule for the serial
+port) is in [docs/setup.md](docs/setup.md#7-ubuntu-gnome-on-wayland).
+
 ## Safety
 
 This gives a model control of a real machine. Run it only on machines and accounts where that
@@ -133,8 +157,10 @@ section; see `config.example.toml` and [docs/architecture.md](docs/architecture.
 | `mcp-server` | The MCP server and its configuration |
 
 Outside the workspace: `firmware/` (the M5StickS3 firmware, built with the Xtensa Rust toolchain, see
-[docs/firmware/toolchain.md](docs/firmware/toolchain.md)) and `drivers/mousevdesk/` (a Windows filter
-driver that lets the device's absolute mouse reach every monitor, see its README).
+[docs/firmware/toolchain.md](docs/firmware/toolchain.md)), `drivers/mousevdesk/` (a Windows filter
+driver that lets the device's absolute mouse reach every monitor, see its README) and
+`gnome-shell-extension/window-locator@small-gear-lab.com` (the GNOME Shell extension that tells allowed programs where a
+window is; `scripts/gnome-shell-extension/` installs and tests it).
 
 ## Development
 
@@ -142,7 +168,8 @@ driver that lets the device's absolute mouse reach every monitor, see its README
 scripts/check.sh   # fmt, clippy (all features, -D warnings), tests; also natively on Windows from WSL2
 ```
 
-CI runs the same checks on Linux and Windows. See [CONTRIBUTING.md](CONTRIBUTING.md).
+CI runs the same checks on Linux and Windows. On Linux they build every feature, so `libpipewire-0.3-dev`,
+`libclang-dev` and `pkg-config` must be installed. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

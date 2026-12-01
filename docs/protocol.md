@@ -35,7 +35,7 @@ anything about monitors. The host converts everything to HID values.
 | --- | --- | --- |
 | `hello` | `protocol` (u32) | Handshake, see below. Must be the first request after connecting. |
 | `ping` | | Does nothing; answers `ok`. |
-| `mouse_move` | `x`, `y` (0..=32767) | Moves the absolute pointer. 32767 is the far edge of the device's range. What the range covers is up to the target: on Windows and GNOME it is the primary monitor, unless a filter on the target widens it to the whole virtual desktop (`drivers/mousevdesk` on Windows). The host's `hid_space` setting has to say which. |
+| `mouse_move` | `x`, `y` (0..=32767) | Moves the absolute pointer. 32767 is the far edge of the device's range. What the range covers is up to the target: on Windows it is the primary monitor, unless a filter on the target widens it to the whole virtual desktop (`drivers/mousevdesk`); on GNOME (Mutter) it is the whole desktop, the bounding rectangle of the monitors in the compositor's logical pixels. The host's `hid_space` setting has to say which. |
 | `mouse_button` | `button`, `pressed` | Presses or releases a button (for drags). `button` is `left`, `right` or `middle`. |
 | `mouse_click` | `button`, `count` (1..=3) | `count` press/release pairs in quick succession (double click = 2). |
 | `scroll` | `dx`, `dy` (i32) | Wheel notches; positive `dy` scrolls down, positive `dx` scrolls right. The device splits large values into several reports. |

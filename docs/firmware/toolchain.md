@@ -136,7 +136,7 @@ device then appears as a COM port on the Windows side.
 3. With the device connected: `espflash.exe board-info`, then **`espflash.exe read-flash` to keep
    a copy of the factory firmware**, then `espflash.exe flash <elf>`.
 
-The settings the device keeps (the screen rotation) live in the `nvs` partition, which `espflash flash`
+The settings the device keeps (the screen rotation and the brightness) live in the `nvs` partition, which `espflash flash`
 leaves alone; erasing the whole flash, or writing back the factory image, clears them.
 
 Tried on a real M5StickS3, Windows host:

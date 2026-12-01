@@ -6,8 +6,8 @@ This document explains how the pieces fit together and why. The README has the s
 ## The idea
 
 A model that uses a computer needs two things: to **see** the screen and to **act** on it. This
-project keeps those two apart, behind two small traits, so that each can be done in whatever
-way suits the machine being controlled:
+project keeps those two apart, behind small traits (a third, read-only one for the UI tree is below), so that each
+can be done in whatever way suits the machine being controlled:
 
 ```
                          MCP client (the model)
@@ -19,15 +19,20 @@ way suits the machine being controlled:
                        +----+---------+----+
                             |         |
                   CaptureBackend   InputBackend         (traits in `core`)
-                            |         |
-        +-------------------+         +--------------------+-------------------+
-        |                             |                    |                   |
- capture-command              input-command           hid-serial            NoInput
- runs capture.exe             runs input.exe          USB HID device      (look-only)
-        |                             |                    |
-  capture-windows              input-windows        M5Stick firmware
-   (capture.exe)               (input.exe, SendInput)   (protocol.md, hid-device-core)
+
+ CaptureBackend
+   +-- capture-command     runs capture.exe                     (capture-windows)
+   +-- helper-session      a resident capture-portal            (GNOME)
+
+ InputBackend
+   +-- input-command       runs input.exe, SendInput            (input-windows)
+   +-- hid-serial          the USB HID device                   (M5Stick firmware: protocol.md, hid-device-core)
+   +-- helper-session      a resident input-portal              (GNOME)
+   +-- NoInput             look-only
 ```
+
+`helper-session` is the backend for a **resident helper** process (the GNOME portals, below): `capture-portal`
+looks, `input-portal` types and clicks, each started once and kept.
 
 The server never knows which backend it has. Everything specific to one way of capturing or
 injecting lives behind a trait; everything about *what the tools mean* lives in the server.
@@ -69,7 +74,9 @@ is false only when something failed. The slow helpers run side by side, each und
   action with `return_screenshot`). Pointer tools interpret coordinates against it.
 - **HID space**: the desktop rectangle that an absolute HID device's range (0..=32767) is mapped
   onto by the target operating system (the primary monitor unless configured otherwise; the whole
-  virtual desktop on Windows with `drivers/mousevdesk` installed, `hid_space = "virtual_desktop"`).
+  virtual desktop on Windows with `drivers/mousevdesk` installed, `hid_space = "virtual_desktop"`; on GNOME
+  (Mutter) the bounding rectangle of the monitors in the compositor's *logical* pixels,
+  `hid_space = "logical_desktop"`).
 - **Reach**: the monitors an input backend can address (`Capabilities::monitors`).
 - **Profile**: a named choice of capture and input backend in the configuration file.
 
@@ -96,7 +103,8 @@ image pixels --image_to_desktop--> desktop pixels --desktop_to_hid / normalize_a
 | | Reaches | Does not reach | Needs on the target |
 | --- | --- | --- | --- |
 | `input.exe` (`SendInput`) | every monitor | UAC prompt, sign-in screen, elevated windows | the helper program |
-| USB HID device | the monitor its range maps onto (primary by default); UAC, sign-in, BIOS | other monitors unless the OS is set up for it (on Windows: `drivers/mousevdesk`) | nothing |
+| USB HID device | the monitor its range maps onto (primary by default); UAC, sign-in, BIOS | other monitors unless the OS is set up for it (on Windows: `drivers/mousevdesk`; on GNOME `logical_desktop` covers all) | nothing |
+| `input-portal` (GNOME RemoteDesktop portal) | the monitors the portal streams, at any scale, with a Mutter limit: a position beyond the widest stream's logical width is refused ([setup.md](setup.md)) | the sign-in screen, firmware setup | the helper and a one-time permission |
 
 Both are needed: injection reaches everything on a normal desktop, while a physical keyboard and
 mouse are the only thing that works at the sign-in screen, in firmware setup, or on a machine
@@ -137,11 +145,13 @@ kept, and a request that failed is never repeated.
 
 Some things the model needs to know cannot be had from the input device, which is only a keyboard:
 the **focused window** (for `allow_windows`), the **list of windows** (`list_windows`, `input.exe windows`)
-and the **IME state** (`ime_state`). Both are read on the
-target by a helper command that prints JSON (`input.exe foreground`, `input.exe ime` on Windows;
-`CommandWindows`, `CommandIme` in `mcp-server`). With a `sendinput` input the commands default to
-that helper; with the USB device as the input the profile names them (`window_command`,
-`ime_command`). Where nothing can read it, the tool says so (or answers `unknown`) rather than
+and the **IME state** (`ime_state`). All three are read on the
+target by a helper command that prints JSON (`input.exe foreground`, `input.exe windows` and `input.exe ime` on
+Windows; `CommandWindows`, `CommandIme` in `mcp-server`). With a `sendinput` input the commands default to
+that helper; with the USB device as the input the profile names them (`safety.window_command` for the focus,
+`window_list_command`, `ime_command`). On GNOME the list is `a11y-atspi windows` (which asks the `window-locator`
+Shell extension) and the IME is `scripts/linux-ime/fcitx5-ime-state.sh` for fcitx5 with Mozc, which knows only
+`off`. Where nothing can read it, the tool says so (or answers `unknown`) rather than
 guessing: typing Japanese is done with keys, and 半角/全角 only toggles the IME, so a model looks
 before it presses.
 
@@ -162,8 +172,9 @@ in [protocol.md](protocol.md), and it replays them as HID.
   `InputBackend`. Typing supports printable ASCII on a US or a JIS layout (the profile's `layout`:
   a usage is a key position, so the host has to know the target's layout). Japanese is not typed as
   characters: the IME keys exist as named keys (`zenkakuhankaku`, `henkan`, `muhenkan`,
-  `katakanahiragana`, `eisu`), and a software backend (`via`) can type any Unicode text.
-- The device also has a small **settings menu** on its two buttons (screen rotation, kept in its
+  `katakanahiragana`, `eisu`), and `input.exe` (`via`) can type any Unicode text (`input-portal` types printable ASCII
+  only: GNOME drops a character no key of the layout types, so it refuses such text).
+- The device also has a small **settings menu** on its two buttons (screen rotation and backlight brightness, kept in its
   flash). Opening it engages the emergency stop, and leaving it keeps the device stopped.
 
 ## Safeguards

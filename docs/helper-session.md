@@ -1,9 +1,9 @@
 # Resident helper protocol
 
 For desktops where a permission is asked **once per session** (the GNOME portals: RemoteDesktop
-for input, Screenshot for capture), a helper that is started per operation would show the dialog
+for input, Screenshot or ScreenCast for capture), a helper that is started per operation would show the dialog
 every time. The `session` backends instead start the helper once and keep it. Design background:
-issues #16 (capture) and #29 (input).
+issues #16 (capture), #29 (input) and #67 (capture from a ScreenCast stream).
 
 ```toml
 [profiles.gnome.capture]
@@ -25,6 +25,9 @@ start_timeout_secs = 120   # starting the helper and its first answer (default 1
   garbage or does not answer in time, the request fails, the helper is killed, and the **next**
   request starts a new one. A click must not happen twice.
 - A refusal the helper reports (`ok:false`) is an ordinary error; the helper stays.
+- A `hello` the helper **refuses** (a permission dialog that was declined, say) ends that helper, and the reason is
+  kept: for the next 30 s (`START_RETRY_AFTER`) every request fails with that reason and the helper is not started
+  again, so a model that keeps trying does not open the dialog at every call. After that it is started again.
 - `capabilities()` of the input backend is what the helper said in `hello`. While the helper cannot
   be started it claims to reach **no** monitor, so every operation is refused instead of being sent
   somewhere unknown.
@@ -51,6 +54,10 @@ a dialog (`start_timeout_secs`).
 
 Success: `{"id":3,"ok":true}`. Failure: `{"id":3,"ok":false,"error":{"code":"blocked","message":"..."}}`
 with `code` one of `invalid_argument`, `blocked`, `unsupported`, or anything else for a backend failure.
+
+`capture` answers with a PNG of the monitor at its **own physical size**, whatever the scale. `capture-portal` gets it
+from the Screenshot portal (the whole desktop, cropped) or, with `--screencast`, from the latest frame of a resident
+ScreenCast stream when it has one of that size (and from the Screenshot portal otherwise).
 
 A line is at most 1 MiB, a PNG at most 256 MiB. Positions are the project's usual physical pixels;
 converting to a compositor's logical pixels is the helper's job (and belongs in `core`, tested for

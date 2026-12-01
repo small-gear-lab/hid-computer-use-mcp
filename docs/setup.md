@@ -2,7 +2,8 @@
 
 What works today: capturing and controlling a **Windows** machine, either from a process on
 that machine or from WSL2 on it, and the **USB HID device** (M5StickS3) as an input backend
-(section 6). Ubuntu (GNOME/Wayland): both helpers have run on a real session (section 7).
+(section 6). Ubuntu (GNOME/Wayland): capture, input, the UI tree, the window list and the IME state have run on a
+real session (section 7).
 
 ## What you need
 
@@ -82,7 +83,7 @@ so the backslashes need no escaping). For example, in Claude Code: `claude mcp a
 /mnt/c/tools/hid-computer-use-mcp.exe --config C:\tools\config.toml --profile windows-via-hid`
 (Claude Code reserves the name `computer-use`, so the server is registered as `hid-computer-use`).
 Started this way, with a profile that has `hid_serial` input, `capture.exe` and `ime_command`, the server
-answered `initialize`, listed its eleven tools and ran `list_monitors` and `ime_state` over stdio.
+answered `initialize`, listed its tools and ran `list_monitors` and `ime_state` over stdio.
 
 ## 5. First run
 
@@ -129,7 +130,7 @@ pointer range is mapped onto (`hid_space`).
    [profiles.hid.input]
    backend = "hid_serial"
    port = "COM5"
-   hid_space = "primary"   # what the target maps the device's range onto ("virtual_desktop" with drivers/mousevdesk)
+   hid_space = "primary"   # what the target maps the device's range onto ("virtual_desktop" with drivers/mousevdesk, "logical_desktop" on GNOME)
    layout = "us"           # or "jis": the keyboard layout set on the target
    ```
 
@@ -162,7 +163,8 @@ pointer range is mapped onto (`hid_space`).
    confirm. Set `layout = "jis"` in the profile for the symbols (checked on a unit against a Windows machine set up
    for a Japanese keyboard: all 95 printable ASCII characters came out as typed, `\`, `_` and `|` included;
    the ignored test `the_jis_symbols_are_typed_as_written`). To send Japanese text as such, choose
-   a software backend for `type_text` with `via` (`input.exe` sends Unicode).
+   a software backend for `type_text` with `via` (`input.exe` sends Unicode; `input-portal` on GNOME types printable
+   ASCII only, section 7).
    The keyboard descriptor declares these keys (usages up to 0x91; a host ignores a usage the
    descriptor does not declare, which also dropped the JIS `_`, `\\` and `|` for a while) and says
    "Japan" in its HID country code. `zenkaku` on a target set to the US layout types a backtick. The
@@ -207,8 +209,10 @@ needs nothing but the cable.
 
 ## 7. Ubuntu (GNOME on Wayland)
 
-**Status.** Both helpers have run on a real session (Ubuntu 26.04, GNOME 50.1, Wayland, four 1920x1080
-monitors, two of them rotated by 90; `capture-portal` also with one monitor at 1.25): see below.
+**Status.** Both helpers, the UI tree (`a11y-atspi`, with the `window-locator` Shell extension), the window list and
+the IME state have run on a real session (Ubuntu 26.04, GNOME 50.1, Wayland, four 1920x1080 monitors, two of them
+rotated by 90; also with monitors at 1.25 and 1.5 next to others at 1.0, and with the USB device plugged into the same
+machine): see below.
 
 What the first real run of `input-portal` showed (issue #29), checked with a full-screen test window on each
 monitor that logs what it receives (`scripts/gnome-input-check/`):
@@ -259,8 +263,8 @@ What the first real run of `capture-portal` showed:
   height. That is not the order of Wayland's `wl_output`, so it is not to be assumed from there.
 
 1. Build the helpers on the machine (a normal Rust toolchain; the D-Bus code needs no system
-   libraries): `cargo build --release -p helper-portal`. Put `capture-portal` and `input-portal`
-   (in `target/release/`) on the `PATH`, or give their full paths in the profile.
+   libraries, only the optional ScreenCast capture below does): `cargo build --release -p helper-portal`. Put
+   `capture-portal` and `input-portal` (in `target/release/`) on the `PATH`, or give their full paths in the profile.
 2. Use the `gnome` profile of `config.example.toml`.
 3. The first `input-portal` start shows the RemoteDesktop permission dialog (turn remote control on; it also
    asks which screens to share: choose all of them). Approve once. The helper keeps the token the portal
@@ -282,12 +286,15 @@ What the first real run of `capture-portal` showed:
    yet, or a frame of another size than the monitor, is captured through the Screenshot portal as before; a
    ScreenCast that cannot start (declined, no PipeWire) is reported on the helper's stderr and leaves the
    Screenshot portal in use. `scripts/gnome-input-check/capture_timing.py` times it.
-5. Things to check first and report: `echo $XDG_SESSION_TYPE` is `wayland`; which size the
-   Screenshot portal returns on several monitors (the helper refuses a picture that is not the
-   whole desktop in physical pixels, and says what it got); that a click lands on the monitor you
-   aimed at; that discrete scrolling goes the right way.
+5. Check that it works: the `doctor` tool (nothing is sent) says what is wrong, and `echo $XDG_SESSION_TYPE` should
+   be `wayland`. If a capture is refused, the helper says what size of picture the Screenshot portal returned and
+   what it expected (the whole desktop in the layout drawn at the largest scale).
+6. Register the server with your MCP client (section 4), for example
+   `claude mcp add --scope user hid-computer-use -- /path/to/hid-computer-use-mcp --config
+   ~/.config/hid-computer-use-mcp/config.toml --profile gnome-via-hid`; a client that is already running has to be
+   restarted to see it.
 
-Read-only probe to see what a machine offers (paste the output into the issue):
+Read-only probe to see what a machine offers (for a bug report):
 
 ```sh
 echo $XDG_SESSION_TYPE $XDG_CURRENT_DESKTOP; gnome-shell --version
@@ -328,18 +335,15 @@ What a real run showed (Ubuntu 26.04, GNOME 50.1, Wayland):
   one that is not, so the helper does not use them: an element's desktop position is its window's position plus its
   position in the window, and the window's position comes from something that knows it. For a window on the X
   server (XWayland, or an X11 session) that is the X server, matched by process and title (and `_GTK_FRAME_EXTENTS`,
-  the shadow a GTK window leaves inside its X window). For a **native Wayland window nothing tells**:
+  the shadow a GTK window leaves inside its X window). For a **native Wayland window no ordinary client can tell**:
   `org.gnome.Shell.Introspect.GetWindows` is `Access denied` to an ordinary client and gnome-shell's own AT-SPI tree
-  has no application windows. Those elements get no position (the root says why), so the server refuses to click
-  them by index and the model clicks them by their place in a screenshot. A GNOME Shell extension is the way to give
-  them one ([#49](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/49)).
+  has no application windows. Without more, those elements get no position (the root says why), so the server refuses
+  to click them by index and the model clicks them by their place in a screenshot. The GNOME Shell extension below
+  (`window-locator`, [#49](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/49)) gives them one.
 - Checked end to end with `scripts/gnome-input-check/a11y_check.py`: a test window in four ways (Wayland and X11,
   full screen and an ordinary window), the helper's position of its label, the pointer sent there through
   `input-portal`, and where the window itself saw it. X11: exact (0 px off), including a floating window the window
-  manager placed. Wayland: no position, as it must be.
-- Chrome's tree can be just the window until Chrome turns its own accessibility on (it did, with accessibility just
-  enabled); restarting it, or `--force-renderer-accessibility`, fills it in.
-
+  manager placed. Wayland: no position without the extension, as it must be (with it, see below).
 - **Chrome needs `--force-renderer-accessibility`.** It builds the tree of a page only when asked to: without the flag
   a window is the frame and a few panels (9 nodes), however many accessibility modes `chrome://accessibility` shows
   ticked: those are held only while that page is open and are gone when it is opened again or closed. Start Chrome
@@ -421,20 +425,22 @@ What it does and does not do:
   the window, and the same program with a different file hash is not. The decisions are tested with
   `gjs -m gnome-shell-extension/window-locator@small-gear-lab.com/test-policy.js`.
 
-- **The pointer of `input-portal` at a fractional scale** (HDMI-1 at 125 % next to monitors at 100 %): the portal says
-  a monitor's stream is its logical size (1536 x 864) but carries the frames at the physical size (1920 x 1080), and the
-  compositor takes `NotifyPointerMotionAbsolute` in the frames' pixels. The helper used to send the position in the
-  logical size and the pointer landed 0.8 of the way (the middle of the monitor sent as 768 of 1536 landed at 614): up
-  to 269 logical px off. It sends the physical offset into the monitor now, and all four monitors are 0.00 px off at
-  125 %. Clicks, scrolling and keys were right all along.
-  **A limit remains** (Mutter, not the conversion): the portal refuses a position (`Invalid position`) beyond the width
-  of the widest stream in logical pixels, whatever the monitor. With HDMI-1 at 125 % and the monitors beside it at
-  100 % the widest is the 1920 of a monitor at 100 %, and the whole of HDMI-1 is reachable; with a second monitor at
-  125 % or 150 % (widest 1536) a monitor of 1920 physical pixels can be aimed at only up to x = 1535, and the right
-  fifth of it cannot (a refused move is an error; nothing lands elsewhere). Measured on two layouts, one with a gap
-  beside the smaller monitor and one without (both monitors 1536 x 864 logical, stacked): the same limit, so it is
-  not the gap. Ways round it: keep one monitor at 100 % and as wide as the others, or use the USB device with
-  `hid_space = "logical_desktop"`, which reached the whole of every monitor at 125 % and 150 % mixed.
+### The pointer of `input-portal` at a fractional scale
+
+With a monitor at a fractional scale (HDMI-1 at 125 % next to monitors at 100 %) the portal says
+a monitor's stream is its logical size (1536 x 864) but carries the frames at the physical size (1920 x 1080), and the
+compositor takes `NotifyPointerMotionAbsolute` in the frames' pixels. The helper used to send the position in the
+logical size and the pointer landed 0.8 of the way (the middle of the monitor sent as 768 of 1536 landed at 614): up
+to 269 logical px off. It sends the physical offset into the monitor now, and all four monitors are 0.00 px off at
+125 %. Clicks, scrolling and keys were right all along.
+**A limit remains** (Mutter, not the conversion): the portal refuses a position (`Invalid position`) beyond the width
+of the widest stream in logical pixels, whatever the monitor. With HDMI-1 at 125 % and the monitors beside it at
+100 % the widest is the 1920 of a monitor at 100 %, and the whole of HDMI-1 is reachable; with a second monitor at
+125 % or 150 % (widest 1536) a monitor of 1920 physical pixels can be aimed at only up to x = 1535, and the right
+fifth of it cannot (a refused move is an error; nothing lands elsewhere). Measured on two layouts, one with a gap
+beside the smaller monitor and one without (both monitors 1536 x 864 logical, stacked): the same limit, so it is
+not the gap. Ways round it: keep one monitor at 100 % and as wide as the others, or use the USB device with
+`hid_space = "logical_desktop"`, which reached the whole of every monitor at 125 % and 150 % mixed.
 
 ### Checking that a capture shows the monitor it was asked for
 
@@ -474,7 +480,7 @@ So **1 is "off"** (the script prints `{"open":false}`) and **2 is "on or direct 
 tool then tells the model to type a letter and look at the result). Nothing else is readable: `fcitx5-remote` has no
 more, the controller's `CurrentInputMethodInfo` has a fixed label, `DebugInfo` is the same in every mode, and no panel
 (kimpanel) is in use with the Wayland IM, so no mode is sent to one. The 半角/全角 key is the fcitx5 trigger key here, and
-the Eisu and Hiragana keys are Mozc's. Plain IBus with Mozc is not covered (#31).
+the Eisu and Hiragana keys are Mozc's. Plain IBus with Mozc, without fcitx5, is out of scope (#31).
 
 ### The experimental features these measurements were made with
 
