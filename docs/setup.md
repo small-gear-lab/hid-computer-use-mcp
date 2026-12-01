@@ -398,6 +398,13 @@ What it does and does not do:
   the window, and the same program with a different file hash is not. The decisions are tested with
   `gjs -m gnome-shell-extension/window-locator@small-gear-lab.com/test-policy.js`.
 
+- **The pointer of `input-portal` at a fractional scale** (HDMI-1 at 125 % next to monitors at 100 %): the portal says
+  a monitor's stream is its logical size (1536 x 864) but carries the frames at the physical size (1920 x 1080), and the
+  compositor takes `NotifyPointerMotionAbsolute` in the frames' pixels. The helper used to send the position in the
+  logical size and the pointer landed 0.8 of the way (the middle of the monitor sent as 768 of 1536 landed at 614): up
+  to 269 logical px off. It sends the physical offset into the monitor now, and all four monitors are 0.00 px off at
+  125 %. Clicks, scrolling and keys were right all along.
+
 ### Using the USB device on this GNOME desktop itself
 
 The device is a serial port and a keyboard and mouse at once, so it can be plugged into the machine that runs the
