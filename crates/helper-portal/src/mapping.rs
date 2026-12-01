@@ -94,15 +94,55 @@ pub fn to_stream_position(monitor: &Monitor, stream: &Stream, p: Point) -> (f64,
     )
 }
 
-/// The rectangle of `monitor` inside a whole-desktop image whose top-left is the desktop's
-/// top-left corner (`origin`), for cropping the Screenshot portal's picture.
-pub fn crop_rect(monitor: &Monitor, origin: Point) -> Rect {
+/// The scale at which GNOME draws the whole desktop into a screenshot: the **largest** scale of any
+/// monitor (at least 1). Measured on GNOME 50 with one monitor at 1.25 and three at 1.0: the picture was
+/// the logical layout (4080x2449) drawn at 1.25, 5100x3061, so a monitor at a smaller scale is enlarged.
+pub fn picture_scale(monitors: &[Monitor]) -> f64 {
+    monitors
+        .iter()
+        .map(|m| m.scale_factor)
+        .fold(1.0_f64, f64::max)
+}
+
+/// The top-left corner of the desktop (the smallest position of any monitor).
+pub fn desktop_origin(monitors: &[Monitor]) -> Option<Point> {
+    Some(Point {
+        x: monitors.iter().map(|m| m.rect.x).min()?,
+        y: monitors.iter().map(|m| m.rect.y).min()?,
+    })
+}
+
+/// The region of `monitor` inside the Screenshot portal's picture, whose top-left is the desktop's
+/// (`origin`). The monitors' positions are the logical ones times `factor` (see `display::layout`), so
+/// they are already the positions in a picture drawn at `factor`; the size is the monitor's logical size
+/// times `factor`, that is its physical size times `factor` over its own scale. It equals the physical
+/// size for a monitor at the largest scale and is larger for one at a smaller scale.
+pub fn picture_rect(monitor: &Monitor, factor: f64, origin: Point) -> Rect {
+    let own = if monitor.scale_factor > 0.0 {
+        monitor.scale_factor
+    } else {
+        1.0
+    };
     Rect {
         x: monitor.rect.x - origin.x,
         y: monitor.rect.y - origin.y,
-        width: monitor.rect.width,
-        height: monitor.rect.height,
+        width: (monitor.rect.width as f64 * factor / own).round() as u32,
+        height: (monitor.rect.height as f64 * factor / own).round() as u32,
     }
+}
+
+/// What the Screenshot portal's picture should be: its origin, its size (the bounding box of every
+/// monitor's region) and the scale it is drawn at.
+pub fn picture_layout(monitors: &[Monitor]) -> Option<(Point, u32, u32, f64)> {
+    let origin = desktop_origin(monitors)?;
+    let factor = picture_scale(monitors);
+    let (mut width, mut height) = (0i64, 0i64);
+    for m in monitors {
+        let r = picture_rect(m, factor, origin);
+        width = width.max(r.x as i64 + r.width as i64);
+        height = height.max(r.y as i64 + r.height as i64);
+    }
+    Some((origin, width as u32, height as u32, factor))
 }
 
 #[cfg(test)]
@@ -230,10 +270,66 @@ mod tests {
         assert_eq!(monitor_at(&monitors, Point { x: 1920, y: 215 }), None);
     }
 
+    fn scaled(index: usize, x: i32, y: i32, width: u32, height: u32, scale: f64) -> Monitor {
+        Monitor {
+            scale_factor: scale,
+            ..monitor(index, x, y, width, height)
+        }
+    }
+
     #[test]
-    fn the_crop_is_relative_to_the_desktop_corner() {
-        let m = monitor(1, 1920, -1513, 3072, 1728);
-        let r = crop_rect(&m, Point { x: 0, y: -1513 });
+    fn at_one_scale_the_picture_regions_are_the_physical_rectangles() {
+        // the layout of the earlier tests: a 4K monitor above and right of a 1080p one
+        let monitors = [
+            monitor(0, 0, 0, 1920, 1080),
+            monitor(1, 1920, -1513, 3072, 1728),
+        ];
+        let (origin, width, height, factor) = picture_layout(&monitors).unwrap();
+        assert_eq!((origin, factor), (Point { x: 0, y: -1513 }, 1.0));
+        assert_eq!((width, height), (4992, 2593));
+        let r = picture_rect(&monitors[1], factor, origin);
         assert_eq!((r.x, r.y, r.width, r.height), (1920, 0, 3072, 1728));
+    }
+
+    #[test]
+    fn a_picture_is_the_logical_layout_drawn_at_the_largest_scale() {
+        // Measured on a real GNOME 50 session: HDMI-1 at 1.25, the others at 1.0, two of them rotated.
+        // The portal returned a 5100x3061 picture; the monitors' regions in it (each 0-0.1 % black, the
+        // gaps between them 98 % black) were the positions as laid out here and the sizes below.
+        let monitors = [
+            scaled(0, 0, 23, 1080, 1920, 1.0),
+            scaled(1, 1350, 631, 1920, 1080, 1.25),
+            scaled(2, 1350, 1711, 1920, 1080, 1.0),
+            scaled(3, 3750, 0, 1080, 1920, 1.0),
+        ];
+        let (origin, width, height, factor) = picture_layout(&monitors).unwrap();
+        assert_eq!((origin, factor), (Point { x: 0, y: 0 }, 1.25));
+        assert_eq!((width, height), (5100, 3061), "what the portal returned");
+        let seen: Vec<_> = monitors
+            .iter()
+            .map(|m| {
+                let r = picture_rect(m, factor, origin);
+                (r.x, r.y, r.width, r.height)
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (0, 23, 1350, 2400),     // 1080x1920 enlarged by 1.25
+                (1350, 631, 1920, 1080), // the monitor at the largest scale keeps its own size
+                (1350, 1711, 2400, 1350),
+                (3750, 0, 1350, 2400),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_largest_scale_is_never_below_one_and_a_bad_scale_is_not_trusted() {
+        assert_eq!(picture_scale(&[scaled(0, 0, 0, 100, 100, 0.5)]), 1.0);
+        assert_eq!(picture_scale(&[]), 1.0);
+        assert!(picture_layout(&[]).is_none());
+        // a monitor that reports no scale counts as 1 rather than dividing by zero
+        let r = picture_rect(&scaled(0, 0, 0, 200, 100, 0.0), 1.0, Point { x: 0, y: 0 });
+        assert_eq!((r.width, r.height), (200, 100));
     }
 }

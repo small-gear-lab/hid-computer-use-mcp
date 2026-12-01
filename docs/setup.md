@@ -217,8 +217,15 @@ What the first real run of `capture-portal` showed:
   an empty app id, `yes`), so later runs, in new processes, show no dialog and take about 0.8 s.
 - It returns **one picture of the whole desktop**, whose size is the desktop's physical size (4080x2449 here);
   the helper crops each monitor out of it, and all four came out at the right size (1080x1920 for the
-  rotated ones). Not yet checked: fractional scales (every monitor here is at 1.0), and, by eye, that each
-  crop shows the monitor it was asked for.
+  rotated ones). Not yet checked, by eye: that each crop shows the monitor it was asked for.
+- With **fractional scales** (one monitor at 1.25, the others at 1.0) the picture is the **logical layout
+  drawn at the largest scale**: 4080x2449 logical became 5100x3061. A monitor at a smaller scale is enlarged
+  in it (a 1920x1080 monitor at 1.0 takes 2400x1350), and the gaps between monitors are black (98 %
+  black, the monitors' regions 0-0.1 % black: measured without looking at the picture, with
+  `cargo run --release -p helper-portal --example probe_screenshot`). The helper cuts each monitor's
+  region out and brings it back to the monitor's own physical size (Lanczos), so the capture still has
+  the size the server expects. This is slower: the portal took about 3.2 s for the 5100x3061 picture (about
+  0.7 s at integer scales), plus about 0.6 s of the helper's own work, so about 4 s per capture.
 - A monitor that is **rotated** shows its mode on its side. Mutter reports the mode (1920x1080) and a
   `transform` (1 = 90) separately, and the helper used to ignore the transform, which made the desktop look
   wider than the picture and every capture fail. The values are Mutter's own (`gdctl`): 0 normal, 1 = 90,
