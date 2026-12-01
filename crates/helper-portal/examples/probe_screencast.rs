@@ -24,7 +24,14 @@
 //!   repaint. The stream is damage-driven, and a new consumer is not sent the current picture. So one frame
 //!   read on demand cannot replace the Screenshot portal on its own; a resident consumer that keeps the
 //!   latest frame, with the Screenshot portal as the fallback until the first frame, could.
-//! - `--only NAME`, `--rounds N` and `--patience SECS` make that measurable.
+//! - **A pointer nudge makes it send one** (suggested by the person running it): with `--cursor embedded` the
+//!   pointer is drawn into the stream, so moving it changes the picture of the monitor it is on, and
+//!   `--nudge` (the pointer to the monitor's middle and one pixel along) got a frame 4 times out of 4, the
+//!   current picture, with no more than 0.1-0.2 s between the move and the frame. The costs: it only works
+//!   for the monitor the pointer is on (another monitor needs the pointer moved there, with the hover and
+//!   tooltip side effects that come with it), the pointer is in the captured picture, and it needs input
+//!   rights in the same session, so it cannot serve a look-only profile.
+//! - `--only NAME`, `--rounds N`, `--patience SECS`, `--cursor embedded` and `--nudge` make that measurable.
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
@@ -82,11 +89,10 @@ mod probe {
         Some(black as f64 / (img.width() as f64 * img.height() as f64))
     }
 
-    /// Runs `gst-launch-1.0` for one frame of the node; `None` on a timeout.
-    fn one_frame(node: u32, out: &PathBuf, patience: Duration) -> Result<Duration, String> {
+    /// Starts `gst-launch-1.0` reading one frame of the node.
+    fn start_frame(node: u32, out: &PathBuf) -> Result<(std::process::Child, Instant), String> {
         let _ = std::fs::remove_file(out);
-        let started = Instant::now();
-        let mut child = Command::new("gst-launch-1.0")
+        let child = Command::new("gst-launch-1.0")
             .args([
                 "-q",
                 "pipewiresrc",
@@ -104,6 +110,15 @@ mod probe {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| format!("cannot run gst-launch-1.0: {e}"))?;
+        Ok((child, Instant::now()))
+    }
+
+    /// Waits for the frame: how long it took, or why there was none.
+    fn finish_frame(
+        mut child: std::process::Child,
+        started: Instant,
+        patience: Duration,
+    ) -> Result<Duration, String> {
         loop {
             match child.try_wait() {
                 Ok(Some(status)) if status.success() => return Ok(started.elapsed()),
@@ -142,6 +157,11 @@ mod probe {
                 .cloned()
         };
         let only = option("--only");
+        // `--cursor embedded` draws the pointer into the stream; `--nudge` then moves the pointer onto the
+        // monitor's middle and by one pixel while a frame is awaited, which changes the picture of the monitor
+        // the pointer is on.
+        let embedded = option("--cursor").as_deref() == Some("embedded");
+        let nudge = args.iter().any(|a| a == "--nudge");
         let rounds: u32 = option("--rounds").and_then(|v| v.parse().ok()).unwrap_or(2);
         let patience = Duration::from_secs(
             option("--patience")
@@ -149,14 +169,9 @@ mod probe {
                 .unwrap_or(20),
         );
         let dir = PathBuf::from(
-            args.iter()
-                .find(|a| {
-                    !a.starts_with("--")
-                        && Some(*a) != only.as_ref()
-                        && **a != rounds.to_string()
-                        && option("--patience").as_deref() != Some(a.as_str())
-                })
-                .expect("usage: probe_screencast DIR [--keep]"),
+            args.first()
+                .filter(|a| !a.starts_with("--"))
+                .expect("usage: probe_screencast DIR [--keep] [--only NAME] [--rounds N] [--patience SECS] [--cursor embedded] [--nudge]"),
         );
         std::fs::create_dir_all(&dir).expect("the directory");
 
@@ -194,7 +209,11 @@ mod probe {
             .select_sources(
                 &session,
                 SelectSourcesOptions::default()
-                    .set_cursor_mode(CursorMode::HIDDEN)
+                    .set_cursor_mode(if embedded {
+                        CursorMode::EMBEDDED
+                    } else {
+                        CursorMode::HIDDEN
+                    })
                     .set_sources(SourceType::MONITOR)
                     .set_multiple(true),
             )
@@ -255,7 +274,34 @@ mod probe {
                     continue;
                 }
                 let out = dir.join(format!("screencast-{}.png", m.name));
-                match one_frame(stream.node_id, &out, patience) {
+                let (child, started) = match start_frame(stream.node_id, &out) {
+                    Ok(started) => started,
+                    Err(e) => {
+                        println!("  {:8} FAILED: {e}", m.name);
+                        continue;
+                    }
+                };
+                if nudge {
+                    // let the reader connect first, then put the pointer on this monitor and move it by a pixel
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    let (cx, cy) = (
+                        f64::from(stream.width) / 2.0,
+                        f64::from(stream.height) / 2.0,
+                    );
+                    for dx in [0.0, 1.0, 0.0] {
+                        let _ = remote
+                            .notify_pointer_motion_absolute(
+                                &session,
+                                stream.node_id,
+                                cx + dx,
+                                cy,
+                                Default::default(),
+                            )
+                            .await;
+                        tokio::time::sleep(Duration::from_millis(80)).await;
+                    }
+                }
+                match finish_frame(child, started, patience) {
                     Ok(took) => {
                         let bytes = std::fs::read(&out).unwrap_or_default();
                         let size = png_size(&bytes);
