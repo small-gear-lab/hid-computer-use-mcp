@@ -2,7 +2,7 @@
 
 What works today: capturing and controlling a **Windows** machine, either from a process on
 that machine or from WSL2 on it, and the **USB HID device** (M5StickS3) as an input backend
-(section 6). Ubuntu (GNOME/Wayland) has helpers that are written but not yet run on a real session (section 7).
+(section 6). Ubuntu (GNOME/Wayland): `capture-portal` has run on a real session, `input-portal` is written but not yet run (section 7).
 
 ## What you need
 
@@ -206,8 +206,24 @@ needs nothing but the cable.
 
 ## 7. Ubuntu (GNOME on Wayland)
 
-**Status: written and compiled, not yet run on a real GNOME session.** Expect to report what the
-first run shows (issues #16 and #29 list the open points).
+**Status.** `capture-portal` has run on a real session (Ubuntu 26.04, GNOME 50.1, Wayland, four 1920x1080
+monitors at scale 1, two of them rotated by 90): see below. `input-portal` is written and compiled, not yet run
+(issue #29 lists the open points).
+
+What the first real run of `capture-portal` showed:
+
+- The Screenshot portal asked for permission **once** (a dialog on the first screenshot, which took about
+  6 s with the person approving). The answer is kept in the portal's permission store (table `screenshot`,
+  an empty app id, `yes`), so later runs, in new processes, show no dialog and take about 0.8 s.
+- It returns **one picture of the whole desktop**, whose size is the desktop's physical size (4080x2449 here);
+  the helper crops each monitor out of it, and all four came out at the right size (1080x1920 for the
+  rotated ones). Not yet checked: fractional scales (every monitor here is at 1.0), and, by eye, that each
+  crop shows the monitor it was asked for.
+- A monitor that is **rotated** shows its mode on its side. Mutter reports the mode (1920x1080) and a
+  `transform` (1 = 90) separately, and the helper used to ignore the transform, which made the desktop look
+  wider than the picture and every capture fail. The values are Mutter's own (`gdctl`): 0 normal, 1 = 90,
+  2 = 180, 3 = 270, 4 flipped, 5 flipped-90, **6 flipped-270, 7 flipped-180**; 1, 3, 5 and 6 trade width and
+  height. That is not the order of Wayland's `wl_output`, so it is not to be assumed from there.
 
 1. Build the helpers on the machine (a normal Rust toolchain; the D-Bus code needs no system
    libraries): `cargo build --release -p helper-portal`. Put `capture-portal` and `input-portal`
