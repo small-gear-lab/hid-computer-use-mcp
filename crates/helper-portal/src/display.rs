@@ -27,6 +27,22 @@ pub struct LogicalMonitor {
     pub primary: bool,
     /// The connectors shown in this logical monitor (more than one when mirrored).
     pub connectors: Vec<String>,
+    /// Mutter's `transform` of the logical monitor (see [`swaps_axes`]).
+    pub transform: u32,
+}
+
+/// Whether a Mutter `transform` turns the monitor on its side, so that its width and height trade
+/// places. The values are those of `org.gnome.Mutter.DisplayConfig` as Mutter's own `gdctl` reads them:
+/// 0 normal, 1 rotated 90, 2 rotated 180, 3 rotated 270, 4 flipped, 5 flipped and rotated 90,
+/// **6 flipped and rotated 270**, **7 flipped and rotated 180**. That is not the order of Wayland's
+/// `wl_output` transform for the last two, so it must not be assumed from there. `None` for a value
+/// Mutter does not define: guessing a size would put a monitor in the wrong place.
+pub fn swaps_axes(transform: u32) -> Option<bool> {
+    match transform {
+        0 | 2 | 4 | 7 => Some(false),
+        1 | 3 | 5 | 6 => Some(true),
+        _ => None,
+    }
 }
 
 pub fn layout(
@@ -50,6 +66,15 @@ pub fn layout(
         if !(l.scale.is_finite() && l.scale >= 1.0 / 4.0 && l.scale <= 8.0) {
             return Err(format!("{connector} reports the scale {}", l.scale));
         }
+        let on_its_side = swaps_axes(l.transform)
+            .ok_or_else(|| format!("{connector} reports the transform {}", l.transform))?;
+        // A monitor turned on its side shows its mode the other way round: 1920x1080 rotated by 90
+        // is 1080 wide and 1920 high on the desktop.
+        let (width, height) = if on_its_side {
+            (p.height, p.width)
+        } else {
+            (p.width, p.height)
+        };
         found.push((
             Monitor {
                 index: 0,
@@ -57,8 +82,8 @@ pub fn layout(
                 rect: Rect {
                     x: (l.x as f64 * factor).round() as i32,
                     y: (l.y as f64 * factor).round() as i32,
-                    width: p.width,
-                    height: p.height,
+                    width,
+                    height,
                 },
                 scale_factor: l.scale,
                 primary: l.primary,
@@ -98,7 +123,13 @@ mod tests {
             scale,
             primary,
             connectors: vec![connector.into()],
+            transform: 0,
         }
+    }
+
+    fn turned(mut l: LogicalMonitor, transform: u32) -> LogicalMonitor {
+        l.transform = transform;
+        l
     }
 
     #[test]
@@ -149,6 +180,96 @@ mod tests {
             (3840, 2160, 1920, 1080)
         );
         assert!(a.x + a.width as i32 <= b.x, "{a:?} {b:?}");
+    }
+
+    #[test]
+    fn this_machines_four_monitors_two_of_them_turned_on_their_side() {
+        // Read from a real GNOME 50 session (`gdctl show`): all four modes are 1920x1080 at scale 1;
+        // DVI-I-1 and DVI-I-2 are rotated by 90 (transform 1), which is why HDMI-1 starts at x = 1080
+        // (the width of the rotated DVI-I-1) and DVI-I-2 at x = 3000 (HDMI-1 ends there).
+        let monitors = layout(
+            &[
+                phys("HDMI-1", 1920, 1080),
+                phys("eDP-1", 1920, 1080),
+                phys("DVI-I-1", 1920, 1080),
+                phys("DVI-I-2", 1920, 1080),
+            ],
+            &[
+                turned(logical("DVI-I-2", 3000, 0, 1.0, false), 1),
+                logical("HDMI-1", 1080, 289, 1.0, true),
+                logical("eDP-1", 1080, 1369, 1.0, false),
+                turned(logical("DVI-I-1", 0, 18, 1.0, false), 1),
+            ],
+        )
+        .unwrap();
+        let seen: Vec<_> = monitors
+            .iter()
+            .map(|m| {
+                (
+                    m.name.as_str(),
+                    m.rect.x,
+                    m.rect.y,
+                    m.rect.width,
+                    m.rect.height,
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("DVI-I-1", 0, 18, 1080, 1920),
+                ("HDMI-1", 1080, 289, 1920, 1080),
+                ("eDP-1", 1080, 1369, 1920, 1080),
+                ("DVI-I-2", 3000, 0, 1080, 1920),
+            ]
+        );
+        // the monitors tile without overlapping: each starts where its neighbour ends
+        assert_eq!(
+            monitors[0].rect.x + monitors[0].rect.width as i32,
+            monitors[1].rect.x
+        );
+        assert_eq!(
+            monitors[1].rect.x + monitors[1].rect.width as i32,
+            monitors[3].rect.x
+        );
+    }
+
+    #[test]
+    fn only_the_quarter_turns_trade_width_and_height() {
+        // Mutter's values: 6 is flipped-270 (it turns), 7 is flipped-180 (it does not): the reverse of
+        // what Wayland's wl_output order would suggest.
+        for (transform, swaps) in [
+            (0, false),
+            (1, true),
+            (2, false),
+            (3, true),
+            (4, false),
+            (5, true),
+            (6, true),
+            (7, false),
+        ] {
+            let m = layout(
+                &[phys("A", 1920, 1080)],
+                &[turned(logical("A", 0, 0, 1.0, true), transform)],
+            )
+            .unwrap();
+            let (w, h) = (m[0].rect.width, m[0].rect.height);
+            assert_eq!(
+                (w, h),
+                if swaps { (1080, 1920) } else { (1920, 1080) },
+                "{transform}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_transform_mutter_does_not_define_is_an_error_not_a_guess() {
+        let error = layout(
+            &[phys("A", 1920, 1080)],
+            &[turned(logical("A", 0, 0, 1.0, true), 8)],
+        )
+        .unwrap_err();
+        assert!(error.contains("transform 8"), "{error}");
     }
 
     #[test]

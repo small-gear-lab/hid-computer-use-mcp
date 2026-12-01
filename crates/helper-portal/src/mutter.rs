@@ -76,10 +76,11 @@ pub async fn monitors() -> Result<Vec<Monitor>, String> {
     let logical: Vec<LogicalMonitor> = logical
         .iter()
         .map(
-            |(x, y, scale, _transform, primary, monitors, _)| LogicalMonitor {
+            |(x, y, scale, transform, primary, monitors, _)| LogicalMonitor {
                 x: *x,
                 y: *y,
                 scale: *scale,
+                transform: *transform,
                 primary: *primary,
                 connectors: monitors.iter().map(|m| m.0.clone()).collect(),
             },
