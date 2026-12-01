@@ -18,7 +18,7 @@ Left to do:
      a changed extension.js is read again only after another log-out: the Shell keeps the old module.)
   2. gnome-extensions enable $uuid
   3. a11y-atspi allow        (a dialog appears in the Shell: it names the program and the hash of the file;
-                              Allow this exact build, Allow this path, or Deny)
+                              Allow build, Allow path, or Deny)
 
 Off again: gnome-extensions disable $uuid   (the allowed programs stay in
 ~/.config/hid-computer-use-mcp/window-locator.json until you remove them).
