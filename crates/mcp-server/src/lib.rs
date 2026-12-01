@@ -26,6 +26,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 pub mod accessibility;
+pub mod batch;
 pub mod config;
 mod doctor;
 pub mod foreground;
@@ -109,6 +110,17 @@ pub struct After {
     /// `input_alternatives` of the profile). Leave it out for the default. `default` names the
     /// default explicitly. The server never switches by itself.
     pub via: Option<String>,
+}
+
+/// What a person said to a question put through the MCP client.
+pub(crate) enum Asked {
+    Yes,
+    /// A refusal, a cancellation, or the box left unticked.
+    No,
+    /// The client does not support elicitation.
+    CannotAsk,
+    /// The question could not be put or answered (a timeout, a broken connection).
+    Failed(String),
 }
 
 /// How long a person has to answer a confirmation before it counts as a refusal.
@@ -612,41 +624,34 @@ impl ComputerUse {
         Ok(content)
     }
 
-    /// Asks a person whether `combo` may be pressed. `Ok(())` only for a clear yes.
-    async fn confirm_key(
+    /// Asks a person a yes/no question through the MCP client (elicitation), with a checkbox that
+    /// has to be ticked. The question is a form, so a client that cannot show one is `CannotAsk`.
+    pub(crate) async fn ask_person(
         &self,
         ctx: &RequestContext<RoleServer>,
-        combo: &KeyCombo,
-    ) -> Result<(), Error> {
+        message: String,
+        checkbox: &str,
+    ) -> Result<Asked, Error> {
         let can_ask = ctx
             .client_capabilities()
             .is_some_and(|c| c.elicitation.is_some());
         if !can_ask {
-            return Err(Error::Blocked(format!(
-                "{combo} needs a person's confirmation, but this MCP client cannot be asked \
-                 (it does not support elicitation). Remove it from confirm_keys in the \
-                 profile's safety settings to allow it without asking, or add it to blocked_keys \
-                 to refuse it."
-            )));
+            return Ok(Asked::CannotAsk);
         }
         let schema = ElicitationSchema::builder()
-            .required_bool_property("approve", |b| {
-                b.description("Tick to let the model press this key combination")
-            })
+            .required_bool_property("approve", |b| b.description(checkbox.to_string()))
             .build()
             .map_err(|e| Error::Backend(format!("cannot build the confirmation form: {e}")))?;
         let request = ElicitRequestParams::FormElicitationParams {
             meta: None,
-            message: format!(
-                "The model wants to press {combo}, which is on the confirmation list. Allow it?"
-            ),
+            message,
             requested_schema: schema,
         };
         let answer = ctx
             .peer
             .create_elicitation_with_timeout(request, Some(CONFIRM_TIMEOUT))
             .await;
-        match answer {
+        Ok(match answer {
             Ok(result)
                 if result.action == ElicitationAction::Accept
                     && result
@@ -656,12 +661,41 @@ impl ComputerUse {
                         .and_then(serde_json::Value::as_bool)
                         == Some(true) =>
             {
-                Ok(())
+                Asked::Yes
             }
-            Ok(_) => Err(Error::Blocked(format!(
+            Ok(_) => Asked::No,
+            Err(e) => Asked::Failed(e.to_string()),
+        })
+    }
+
+    /// Asks a person whether `combo` may be pressed. `Ok(())` only for a clear yes.
+    async fn confirm_key(
+        &self,
+        ctx: &RequestContext<RoleServer>,
+        combo: &KeyCombo,
+    ) -> Result<(), Error> {
+        let message = format!(
+            "The model wants to press {combo}, which is on the confirmation list. Allow it?"
+        );
+        match self
+            .ask_person(
+                ctx,
+                message,
+                "Tick to let the model press this key combination",
+            )
+            .await?
+        {
+            Asked::Yes => Ok(()),
+            Asked::CannotAsk => Err(Error::Blocked(format!(
+                "{combo} needs a person's confirmation, but this MCP client cannot be asked \
+                 (it does not support elicitation). Remove it from confirm_keys in the \
+                 profile's safety settings to allow it without asking, or add it to blocked_keys \
+                 to refuse it."
+            ))),
+            Asked::No => Err(Error::Blocked(format!(
                 "{combo} was not confirmed by the person, so it was not pressed"
             ))),
-            Err(e) => Err(Error::Blocked(format!(
+            Asked::Failed(e) => Err(Error::Blocked(format!(
                 "{combo} could not be confirmed ({e}), so it was not pressed"
             ))),
         }
@@ -807,6 +841,26 @@ impl ComputerUse {
     async fn type_text(&self, Parameters(p): Parameters<TypeTextParams>) -> CallToolResult {
         let this = self.clone();
         finish(blocking(move || this.exec_type_text(p)).await)
+    }
+
+    /// Run several steps in one call: a few actions that belong together, with what they are for.
+    /// Give `intent` (what the whole batch is for, written for the person who may have to approve it)
+    /// and `steps`, each `{"tool": "<name>", ...that tool's arguments}` for `mouse_move`, `click`,
+    /// `drag`, `scroll`, `type_text`, `key`, `wait`, `screenshot`, `zoom`, `ui_tree` or
+    /// `list_windows` (1 to 20). A step does exactly what the tool does, with the same safeguards.
+    /// Coordinates refer to the latest screenshot when the step runs. If a step presses a key that
+    /// needs a person's confirmation, say in `key_purposes` why each such key is needed (the error
+    /// names them if you forget); the person then approves the whole batch once, seeing your intent
+    /// and those reasons. A blocked key refuses the whole batch before anything runs. `on_error` is
+    /// `stop` (default: skip the steps after a failure) or `continue`. The answer lists every step
+    /// (`done`, `failed`, `skipped`), then the images that steps returned.
+    #[tool]
+    async fn run_batch(
+        &self,
+        Parameters(p): Parameters<batch::BatchParams>,
+        ctx: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        self.execute_batch(p, &ctx).await
     }
 
     /// Press a key or key combination, e.g. `enter`, `ctrl+c`, `alt+f4`, `meta+d`.
@@ -1093,6 +1147,11 @@ impl ComputerUse {
                 names.join(", ")
             ));
         }
+        text.push_str(
+            " `run_batch` runs a few steps that belong together in one call: say what the batch is for \
+             and, for a key that needs a person's confirmation, why it is pressed; the person then \
+             approves the whole batch once.",
+        );
         if self.windows.is_some() {
             text.push_str(" `list_windows` shows which windows exist and which one has the focus.");
         }
