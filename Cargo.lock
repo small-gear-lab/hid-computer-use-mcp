@@ -12,6 +12,7 @@ dependencies = [
  "computer-use-core",
  "futures-util",
  "helper-portal",
+ "serde",
  "serde_json",
  "tokio",
  "x11rb",

@@ -54,7 +54,7 @@ d = os.path.join(sys.argv[2], "hid-computer-use-mcp")
 os.makedirs(d, mode=0o700, exist_ok=True)
 p = os.path.join(d, "window-locator.json")
 with open(p, "w") as f:
-    json.dump({"version": 1, "allow": [{"exe": exe, "sha256": sha}], "list_enabled": False}, f)
+    json.dump({"version": 1, "allow": [{"exe": exe, "sha256": sha, "list": False}]}, f)
 os.chmod(p, 0o600)
 print("   allowed", exe, sha[:16] + "...")
 EOF
