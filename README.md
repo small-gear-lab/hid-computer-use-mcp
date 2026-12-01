@@ -26,7 +26,7 @@ small USB device that shows up to it as an ordinary keyboard and mouse.
 | `doctor` | A read-only check that the setup works, without sending any input: the monitors, what each input reaches, whether a monitor can really be grabbed (one is, and the picture is dropped), whether the USB device answers and its emergency stop is released, whether the stop file is engaged, whether the focused window is allowed, and whether the helpers on the target (IME, window list, UI tree) answer |
 | `list_windows` | The windows of the target machine: title, executable, class, position, which one has the focus, whether it is minimized or elevated (read on the target; Windows with the `sendinput` helper, or a `window_list_command`) |
 | `ui_tree` | The UI tree of the focused application (or `app`) from the accessibility API: roles, names, states, actions and positions, with a `snapshot_id`; filter with `query` / `role` (needs an `accessibility_command`, see below) |
-| `ime_state` | Whether the focused window's IME is on, off or unknown (read on the target; Windows with the `sendinput` helper, or an `ime_command`) |
+| `ime_state` | Whether the focused window's IME is on, off or unknown (read on the target; Windows with the `sendinput` helper, or an `ime_command`; on Linux `scripts/linux-ime/fcitx5-ime-state.sh` for fcitx5 with Mozc, which knows `off`) |
 | `wait` | Wait up to 30 s for the screen to settle |
 
 Every action tool (`mouse_move`, `click`, `drag`, `scroll`, `type_text`, `key`) can also hand back
