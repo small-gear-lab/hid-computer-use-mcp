@@ -13,9 +13,9 @@ use std::path::PathBuf;
 use ashpd::desktop::screenshot::Screenshot;
 use computer_use_core::{Error, Monitor, Result};
 use helper_session::Handler;
-use image::ImageFormat;
+use image::{imageops::FilterType, ImageFormat};
 
-use crate::mapping::crop_rect;
+use crate::mapping::{picture_layout, picture_rect};
 use crate::mutter;
 
 pub struct PortalCapture {
@@ -56,27 +56,9 @@ fn path_of(uri: &str) -> Result<PathBuf> {
         .map_err(|_| Error::Backend("the portal's file name is not UTF-8".into()))
 }
 
-/// The top-left corner and size of the whole desktop.
-fn desktop(monitors: &[Monitor]) -> Option<(computer_use_core::Point, u32, u32)> {
-    let x0 = monitors.iter().map(|m| m.rect.x as i64).min()?;
-    let y0 = monitors.iter().map(|m| m.rect.y as i64).min()?;
-    let x1 = monitors
-        .iter()
-        .map(|m| m.rect.x as i64 + m.rect.width as i64)
-        .max()?;
-    let y1 = monitors
-        .iter()
-        .map(|m| m.rect.y as i64 + m.rect.height as i64)
-        .max()?;
-    Some((
-        computer_use_core::Point {
-            x: x0 as i32,
-            y: y0 as i32,
-        },
-        (x1 - x0) as u32,
-        (y1 - y0) as u32,
-    ))
-}
+/// The picture may be a pixel or two off the size computed from the monitors: GNOME rounds the
+/// fractional logical size times the scale (3061.25 became 3061), and each region is rounded too.
+const PICTURE_TOLERANCE_PX: i64 = 2;
 
 impl Handler for PortalCapture {
     fn monitors(&mut self) -> Result<Vec<Monitor>> {
@@ -91,7 +73,8 @@ impl Handler for PortalCapture {
             .iter()
             .find(|m| m.index == index)
             .ok_or(Error::MonitorNotFound(index))?;
-        let (origin, width, height) = desktop(&monitors).expect("at least one monitor");
+        let (origin, width, height, factor) =
+            picture_layout(&monitors).expect("at least one monitor");
 
         let uri = self.runtime.block_on(async {
             let response = Screenshot::request()
@@ -115,16 +98,39 @@ impl Handler for PortalCapture {
 
         let picture = image::load_from_memory_with_format(&bytes, ImageFormat::Png)
             .map_err(|e| Error::Backend(format!("the portal's picture is not a PNG: {e}")))?;
-        if picture.width() != width || picture.height() != height {
+        let off =
+            |got: u32, want: u32| (i64::from(got) - i64::from(want)).abs() > PICTURE_TOLERANCE_PX;
+        if off(picture.width(), width) || off(picture.height(), height) {
             return Err(Error::Backend(format!(
-                "the Screenshot portal returned a {}x{} picture but the desktop is {width}x{height} \
-                 physical pixels; how the portal sizes it on this setup is not handled yet (issue #16)",
+                "the Screenshot portal returned a {}x{} picture but the desktop drawn at its largest scale \
+                 ({factor}) is {width}x{height}; how the portal sizes it on this setup is not handled yet \
+                 (issue #16)",
                 picture.width(),
                 picture.height()
             )));
         }
-        let r = crop_rect(monitor, origin);
-        let cropped = picture.crop_imm(r.x as u32, r.y as u32, r.width, r.height);
+        // GNOME draws the whole desktop at the largest scale, so a monitor at a smaller scale is enlarged
+        // in the picture. The server's contract is a capture of the monitor's own physical size, so the
+        // region is cut out and brought back to that size.
+        let r = picture_rect(monitor, factor, origin);
+        let x = (r.x.max(0) as u32).min(picture.width().saturating_sub(1));
+        let y = (r.y.max(0) as u32).min(picture.height().saturating_sub(1));
+        let region = picture.crop_imm(
+            x,
+            y,
+            r.width.min(picture.width() - x),
+            r.height.min(picture.height() - y),
+        );
+        let cropped =
+            if (region.width(), region.height()) == (monitor.rect.width, monitor.rect.height) {
+                region
+            } else {
+                region.resize_exact(
+                    monitor.rect.width,
+                    monitor.rect.height,
+                    FilterType::Lanczos3,
+                )
+            };
         let mut png = Vec::new();
         cropped
             .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
