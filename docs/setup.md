@@ -286,6 +286,14 @@ are sitting at (see its header): it opens a test window on each monitor, moves t
 types into it, and compares what the window received with what was aimed at. It never sends a click before the
 window has seen the pointer, and never types unless the window is the active one.
 
+**Typing through the portal is printable ASCII only** (`type`: Enter and Tab too). GNOME's remote input takes a keysym
+and **drops it without a word** when no key of the current keyboard layout types it: with a Japanese layout `é`, `ñ`,
+half-width katakana and `あいう日本語` were all lost while the call answered ok, and `ABC` and spaces arrived. The helper
+refuses such a text before typing any of it. The keys do work: `zenkakuhankaku`, `eisu`, `katakanahiragana`,
+`muhenkan` and `henkan` all went through the portal and did what they do from the USB device (fcitx5 with Mozc: 半角/全角
+turns the IME on and off, `eisu` makes it type Latin letters, `katakanahiragana` hiragana again). So Japanese is typed as
+the keys of a person: turn the IME on, type the reading in romaji, convert with `henkan` and confirm with Enter.
+
 ### The UI tree on GNOME (AT-SPI)
 
 `cargo build --release -p a11y-atspi`, turn accessibility on once (`gsettings set org.gnome.desktop.interface
