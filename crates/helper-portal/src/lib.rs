@@ -10,6 +10,10 @@ pub mod state;
 #[cfg(target_os = "linux")]
 pub mod capture_portal;
 #[cfg(target_os = "linux")]
+pub mod frame;
+#[cfg(target_os = "linux")]
 pub mod input_portal;
 #[cfg(target_os = "linux")]
 pub mod mutter;
+#[cfg(all(target_os = "linux", feature = "screencast"))]
+pub mod screencast;

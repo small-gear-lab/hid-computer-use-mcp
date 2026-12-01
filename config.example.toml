@@ -127,6 +127,10 @@ max_long_edge = 1568
 [profiles.gnome.capture]
 backend = "session"
 command = ["capture-portal"]
+# Faster, one monitor at a time (about 0.1 s instead of 1-4 s), from a resident ScreenCast stream. Needs a
+# capture-portal built with `--features screencast` (libpipewire-0.3-dev and libclang-dev); the first start shows a
+# "share screen" dialog once. If it cannot start, the Screenshot portal is used. (issue #67)
+# command = ["capture-portal", "--screencast"]
 
 [profiles.gnome.input]
 backend = "session"

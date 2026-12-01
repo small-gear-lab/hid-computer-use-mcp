@@ -8,7 +8,7 @@ issues #16 (capture) and #29 (input).
 ```toml
 [profiles.gnome.capture]
 backend = "session"
-command = ["capture-portal"]
+command = ["capture-portal"]       # or ["capture-portal", "--screencast"]: docs/setup.md, issue #67
 
 [profiles.gnome.input]
 backend = "session"
