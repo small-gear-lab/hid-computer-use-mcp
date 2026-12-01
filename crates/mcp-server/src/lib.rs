@@ -93,6 +93,14 @@ pub struct After {
     /// Also return a fresh screenshot of the same monitor, taken after `settle_ms`. Click
     /// coordinates then refer to it. Defaults to false.
     pub return_screenshot: Option<bool>,
+    /// Also return the UI tree read after the action (what `ui_tree` returns, for the focused
+    /// application), and make it the latest snapshot: `element_index` values then come from it.
+    /// Refused before anything is sent when this setup cannot read the UI tree. If only reading
+    /// the tree fails, the action still happened and the error comes back in place of the tree.
+    /// Defaults to false.
+    pub include_tree: Option<bool>,
+    /// With `include_tree`: read at most this many nodes (default 300, at most 2000).
+    pub tree_max_nodes: Option<usize>,
     /// Which input backend to use, when the server was configured with alternatives (see the
     /// `input_alternatives` of the profile). Leave it out for the default. `default` names the
     /// default explicitly. The server never switches by itself.
@@ -117,6 +125,14 @@ impl After {
             Some(ms) if ms > MAX_SETTLE_MS => Err(Error::InvalidArgument(format!(
                 "settle_ms must be at most {MAX_SETTLE_MS}"
             ))),
+            _ if self
+                .tree_max_nodes
+                .is_some_and(|n| !(1..=MAX_UI_NODES).contains(&n)) =>
+            {
+                Err(Error::InvalidArgument(format!(
+                    "tree_max_nodes must be between 1 and {MAX_UI_NODES}"
+                )))
+            }
             _ => Ok(()),
         }
     }
@@ -351,6 +367,14 @@ impl ComputerUse {
     /// name is an error that lists the choices; there is never a silent fallback, because a
     /// different backend can act differently (what it reaches, what a click does).
     fn backend(&self, after: &After) -> Result<Arc<dyn InputBackend>, Error> {
+        // Every input tool asks for its backend before it sends anything, so this is where a
+        // request for the tree that cannot be met is refused instead of failing after the action.
+        if after.include_tree == Some(true) && self.accessibility.is_none() {
+            return Err(Error::InvalidArgument(
+                "include_tree needs the UI tree, which this setup cannot read (the profile has no accessibility_command)"
+                    .into(),
+            ));
+        }
         match after.via.as_deref() {
             None | Some("default") => Ok(self.input.clone()),
             Some(name) => self.alternatives.get(name).cloned().ok_or_else(|| {
@@ -491,6 +515,53 @@ impl ComputerUse {
         Ok(picture(png, &meta))
     }
 
+    /// Reads the UI tree, makes it the latest snapshot and returns what the model sees:
+    /// `{"snapshot_id", "total", "truncated", "nodes"}`. `query` and `role` only filter `nodes`.
+    fn read_ui_tree(
+        &self,
+        app: Option<String>,
+        query: Option<String>,
+        role: Option<String>,
+        max_nodes: usize,
+    ) -> Result<serde_json::Value, Error> {
+        let backend = self.accessibility.clone().ok_or_else(|| {
+            Error::Backend(
+                "this setup cannot read the UI tree (the profile has no accessibility_command)"
+                    .into(),
+            )
+        })?;
+        if !(1..=MAX_UI_NODES).contains(&max_nodes) {
+            return Err(Error::InvalidArgument(format!(
+                "max_nodes must be between 1 and {MAX_UI_NODES}"
+            )));
+        }
+        let tree = backend.snapshot(&UiRequest { app, max_nodes })?;
+        tree.validate()?;
+        let shown: Vec<serde_json::Value> = tree
+            .nodes
+            .iter()
+            .filter(|n| {
+                query.as_deref().is_none_or(|q| {
+                    contains_ci(n.name.as_deref(), q)
+                        || contains_ci(n.description.as_deref(), q)
+                        || contains_ci(n.value.as_deref(), q)
+                }) && role
+                    .as_deref()
+                    .is_none_or(|r| contains_ci(Some(&n.role), r))
+            })
+            .map(ui_node_json)
+            .collect();
+        let id = self.next_snapshot_id.fetch_add(1, Ordering::Relaxed);
+        let result = serde_json::json!({
+            "snapshot_id": id,
+            "total": tree.nodes.len(),
+            "truncated": tree.truncated,
+            "nodes": shown,
+        });
+        *self.ui_snapshot.lock().unwrap() = Some((id, tree));
+        Ok(result)
+    }
+
     /// Finishes an action: waits `settle_ms` and, if asked, appends a fresh screenshot of
     /// the monitor the model was looking at.
     fn report(
@@ -504,6 +575,19 @@ impl ComputerUse {
         if after.return_screenshot == Some(true) {
             let monitor = self.last_screenshot().map(|m| m.monitor);
             content.extend(self.grab(monitor)?);
+        }
+        if after.include_tree == Some(true) {
+            // The action has happened: a tree that cannot be read is reported, not an error.
+            let tree = self.read_ui_tree(
+                None,
+                None,
+                None,
+                after.tree_max_nodes.unwrap_or(DEFAULT_UI_NODES),
+            );
+            content.extend(text(match tree {
+                Ok(tree) => serde_json::json!({ "ui_tree": tree }).to_string(),
+                Err(e) => serde_json::json!({ "ui_tree_error": e.to_string() }).to_string(),
+            }));
         }
         Ok(content)
     }
@@ -586,50 +670,12 @@ impl ComputerUse {
     /// work from the screenshot.
     #[tool(annotations(read_only_hint = true))]
     async fn ui_tree(&self, Parameters(p): Parameters<UiTreeParams>) -> CallToolResult {
-        let Some(backend) = self.accessibility.clone() else {
-            return finish(Err(Error::Backend(
-                "this setup cannot read the UI tree (the profile has no accessibility_command)"
-                    .into(),
-            )));
-        };
         let this = self.clone();
         finish(
             blocking(move || {
                 let max_nodes = p.max_nodes.unwrap_or(DEFAULT_UI_NODES);
-                if !(1..=MAX_UI_NODES).contains(&max_nodes) {
-                    return Err(Error::InvalidArgument(format!(
-                        "max_nodes must be between 1 and {MAX_UI_NODES}"
-                    )));
-                }
-                let tree = backend.snapshot(&UiRequest {
-                    app: p.app.clone(),
-                    max_nodes,
-                })?;
-                tree.validate()?;
-                let shown: Vec<serde_json::Value> = tree
-                    .nodes
-                    .iter()
-                    .filter(|n| {
-                        p.query.as_deref().is_none_or(|q| {
-                            contains_ci(n.name.as_deref(), q)
-                                || contains_ci(n.description.as_deref(), q)
-                                || contains_ci(n.value.as_deref(), q)
-                        }) && p
-                            .role
-                            .as_deref()
-                            .is_none_or(|r| contains_ci(Some(&n.role), r))
-                    })
-                    .map(ui_node_json)
-                    .collect();
-                let id = this.next_snapshot_id.fetch_add(1, Ordering::Relaxed);
-                let result = serde_json::json!({
-                    "snapshot_id": id,
-                    "total": tree.nodes.len(),
-                    "truncated": tree.truncated,
-                    "nodes": shown,
-                });
-                *this.ui_snapshot.lock().unwrap() = Some((id, tree));
-                Ok(text(result.to_string()))
+                let tree = this.read_ui_tree(p.app, p.query, p.role, max_nodes)?;
+                Ok(text(tree.to_string()))
             })
             .await,
         )
