@@ -1599,3 +1599,137 @@ async fn the_instructions_mention_ui_tree_only_when_it_can_be_read() {
     let (rig, _) = rig_with_tree(MockInput::reaching_all()).await;
     assert!(rig.server.instructions_for_tests().contains("ui_tree"));
 }
+
+// ---- include_tree after an action ---------------------------------------------------
+
+/// The text blocks of a result, parsed as JSON where they are JSON.
+fn json_blocks(result: &CallToolResult) -> Vec<Value> {
+    content(result)
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|b| b["text"].as_str())
+        .filter_map(|t| serde_json::from_str(t).ok())
+        .collect()
+}
+
+#[tokio::test]
+async fn include_tree_returns_the_tree_after_the_action_and_makes_it_the_latest_snapshot() {
+    let (rig, a11y) = rig_with_tree(MockInput::reaching_all()).await;
+    let first = tree_json(&rig.call("ui_tree", json!({})).await)["snapshot_id"]
+        .as_u64()
+        .unwrap();
+    let result = rig
+        .call(
+            "click",
+            json!({"element_index": 2, "snapshot_id": first, "include_tree": true, "tree_max_nodes": 3}),
+        )
+        .await;
+    assert!(!is_error(&result), "{}", message(&result));
+    let tree = json_blocks(&result)
+        .into_iter()
+        .find_map(|b| b.get("ui_tree").cloned())
+        .expect("a ui_tree block");
+    let second = tree["snapshot_id"].as_u64().unwrap();
+    assert!(second > first);
+    assert_eq!(tree["nodes"].as_array().unwrap().len(), 3);
+    assert_eq!(a11y.requests().last().unwrap().max_nodes, 3);
+    assert_eq!(a11y.requests().last().unwrap().app, None);
+
+    // the old snapshot is stale now; the new one works
+    let stale = rig
+        .call("click", json!({"element_index": 2, "snapshot_id": first}))
+        .await;
+    assert!(is_error(&stale));
+    let fresh = rig
+        .call("click", json!({"element_index": 2, "snapshot_id": second}))
+        .await;
+    assert!(!is_error(&fresh), "{}", message(&fresh));
+}
+
+#[tokio::test]
+async fn include_tree_works_after_every_kind_of_action() {
+    let (rig, _) = rig_with_tree(MockInput::reaching_all()).await;
+    for (tool, args) in [
+        ("mouse_move", json!({"x": 10, "y": 10})),
+        ("scroll", json!({"dy": 1})),
+        ("type_text", json!({"text": "a"})),
+        ("key", json!({"combo": "enter"})),
+    ] {
+        rig.call("screenshot", json!({})).await;
+        let mut args = args;
+        args["include_tree"] = json!(true);
+        let result = rig.call(tool, args).await;
+        assert!(!is_error(&result), "{tool}: {}", message(&result));
+        assert!(
+            json_blocks(&result)
+                .iter()
+                .any(|b| b.get("ui_tree").is_some()),
+            "{tool}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn include_tree_without_a_reader_is_refused_before_anything_is_sent() {
+    let rig = rig().await;
+    let result = rig
+        .call("click", json!({"x": 1, "y": 1, "include_tree": true}))
+        .await;
+    assert!(is_error(&result));
+    assert!(
+        message(&result).contains("accessibility_command"),
+        "{}",
+        message(&result)
+    );
+    assert!(rig.input.events().is_empty());
+    // and not asking for it is as before
+    rig.call("screenshot", json!({})).await;
+    let result = rig.call("click", json!({"x": 1, "y": 1})).await;
+    assert!(!is_error(&result));
+}
+
+#[tokio::test]
+async fn a_bad_tree_max_nodes_is_refused_before_anything_is_sent() {
+    let (rig, _) = rig_with_tree(MockInput::reaching_all()).await;
+    rig.call("screenshot", json!({})).await;
+    for bad in [0, 2001] {
+        let result = rig
+            .call(
+                "click",
+                json!({"x": 1, "y": 1, "include_tree": true, "tree_max_nodes": bad}),
+            )
+            .await;
+        assert!(is_error(&result), "{bad}");
+    }
+    assert!(rig.input.events().is_empty());
+}
+
+struct FailingTree;
+
+impl computer_use_core::AccessibilityBackend for FailingTree {
+    fn snapshot(&self, _: &computer_use_core::UiRequest) -> computer_use_core::Result<UiTree> {
+        Err(computer_use_core::Error::Backend(
+            "the accessibility command failed: boom".into(),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn a_tree_that_cannot_be_read_after_the_action_is_reported_and_the_action_stands() {
+    let rig = rig_with(MockInput::reaching_all(), |s| {
+        s.with_accessibility(Arc::new(FailingTree))
+    })
+    .await;
+    rig.call("screenshot", json!({})).await;
+    let result = rig
+        .call("click", json!({"x": 1, "y": 1, "include_tree": true}))
+        .await;
+    assert!(!is_error(&result), "{}", message(&result));
+    let error = json_blocks(&result)
+        .into_iter()
+        .find_map(|b| b.get("ui_tree_error").cloned())
+        .expect("the error in place of the tree");
+    assert!(error.as_str().unwrap().contains("boom"), "{error}");
+    assert!(!rig.input.events().is_empty(), "the click was sent");
+}
