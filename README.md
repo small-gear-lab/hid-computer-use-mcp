@@ -65,7 +65,10 @@ The accessibility backend is a helper command that prints the UI tree as JSON
 (`accessibility_command`, format in `crates/mcp-server/src/accessibility.rs`). The server side
 (`ui_tree`, `click` by `element_index`) is done and tested against a mock. The Windows helper
 (`input.exe tree`, UI Automation) is written and compiles, but **has not run on a real Windows
-session** ([#34](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/34)); there is no Linux helper yet.
+session** ([#34](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/34)). The Linux helper (`a11y-atspi`, AT-SPI) has
+run on a real GNOME session: it gives an element a position only when it can know it (an X11 window, from the X server),
+and none for a native Wayland window until a GNOME Shell extension can say where the window is
+([#49](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/49)).
 
 `SendInput` reaches every monitor but, like any injected input, not the UAC prompt, the sign-in
 screen or elevated windows. A real HID device reaches those and works on any operating system,
@@ -124,7 +127,8 @@ section; see `config.example.toml` and [docs/architecture.md](docs/architecture.
 | `helper-portal` | `capture-portal` and `input-portal`: the GNOME/Wayland helpers (Screenshot and RemoteDesktop portals); both have run on a real session |
 | `hid-serial` | The USB HID device: protocol, client, simulated device, `HidInput` backend |
 | `hid-device-core` | The device's logic as a `no_std` state machine (protocol, emergency stop, HID reports, the screen, the settings menu); runs on the chip and in host tests |
-| `capture-windows`, `input-windows` | The Windows helpers `capture.exe` and `input.exe` |
+| `capture-windows`, `input-windows` | The Windows helpers `capture.exe` and `input.exe` (`input.exe tree` and `windows` are the accessibility and window-list helpers) |
+| `a11y-atspi` | The Linux accessibility helper: the AT-SPI tree of an application as the JSON `accessibility_command` expects |
 | `mcp-server` | The MCP server and its configuration |
 
 Outside the workspace: `firmware/` (the M5StickS3 firmware, built with the Xtensa Rust toolchain, see

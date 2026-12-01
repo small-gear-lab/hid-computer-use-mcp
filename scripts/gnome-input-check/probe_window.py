@@ -1,13 +1,18 @@
 #!/usr/bin/python3
 """A full-screen test window on one monitor that logs what it receives, for checking input injection.
 
-usage: probe_window.py CONNECTOR LOGFILE SECONDS
+usage: probe_window.py MONITOR LOGFILE SECONDS
 
-Shows a solid window ("Esc closes it") on the monitor with the given connector name and appends one JSON
+MONITOR is a connector name (`eDP-1`, as `gdctl show` says), or `@X,Y` for the monitor whose top-left corner is
+at that position (needed on the X11 backend, `GDK_BACKEND=x11`, where the connectors have other names).
+
+Shows a solid window ("Esc closes it") on that monitor, full screen, or as an ordinary window of the size in
+the environment variable PROBE_WINDOWED (`800x500`; where it goes is up to the window manager) and appends one JSON
 line per event to LOGFILE: ready (the window's size in logical pixels), active, motion, press, scroll,
 key. It closes itself after SECONDS seconds, and on Escape, so it can never keep a monitor.
 """
 import json
+import os
 import sys
 import time
 
@@ -15,7 +20,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 connector, logfile, seconds = sys.argv[1], sys.argv[2], int(sys.argv[3])
 log = open(logfile, "a", buffering=1)
@@ -28,7 +33,8 @@ def emit(**event):
 
 class Probe(Gtk.Application):
     def __init__(self):
-        super().__init__(application_id="dev.smallgearlab.probe")
+        # NON_UNIQUE: two test windows can be open at once (a Wayland one and an X11 one)
+        super().__init__(application_id="dev.smallgearlab.probe", flags=Gio.ApplicationFlags.NON_UNIQUE)
 
     def do_activate(self):
         display = Gdk.Display.get_default()
@@ -36,7 +42,12 @@ class Probe(Gtk.Application):
         monitors = display.get_monitors()
         for i in range(monitors.get_n_items()):
             m = monitors.get_item(i)
-            if m.get_connector() == connector:
+            g = m.get_geometry()
+            if connector.startswith("@"):
+                x, y = (int(v) for v in connector[1:].split(","))
+                if (g.x, g.y) == (x, y):
+                    monitor = m
+            elif m.get_connector() == connector:
                 monitor = m
         if monitor is None:
             emit(ev="error", message=f"no monitor {connector}")
@@ -86,7 +97,12 @@ class Probe(Gtk.Application):
         window.add_controller(keys)
 
         window.connect("notify::is-active", lambda w, p: emit(ev="active", value=w.is_active()))
-        window.fullscreen_on_monitor(monitor)
+        windowed = os.environ.get("PROBE_WINDOWED")
+        if windowed:
+            width, height = (int(v) for v in windowed.lower().split("x"))
+            window.set_default_size(width, height)
+        else:
+            window.fullscreen_on_monitor(monitor)
         window.present()
         GLib.timeout_add(500, lambda: emit(ev="ready", w=box.get_width(), h=box.get_height()) and False)
         GLib.timeout_add_seconds(seconds, lambda: self.quit() or False)

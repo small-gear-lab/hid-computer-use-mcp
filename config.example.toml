@@ -129,3 +129,8 @@ command = ["capture-portal"]
 backend = "session"
 command = ["input-portal"]
 start_timeout_secs = 120
+
+# The UI tree (the `ui_tree` tool). Needs accessibility turned on once:
+#   gsettings set org.gnome.desktop.interface toolkit-accessibility true
+# An element has a position only for a window on the X server; a native Wayland window has none yet (#49).
+# accessibility_command = ["a11y-atspi"]

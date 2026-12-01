@@ -286,4 +286,35 @@ are sitting at (see its header): it opens a test window on each monitor, moves t
 types into it, and compares what the window received with what was aimed at. It never sends a click before the
 window has seen the pointer, and never types unless the window is the active one.
 
+### The UI tree on GNOME (AT-SPI)
+
+`cargo build --release -p a11y-atspi`, turn accessibility on once (`gsettings set org.gnome.desktop.interface
+toolkit-accessibility true`; it is the same switch as `org.a11y.Status.IsEnabled`), and name the helper in the
+profile: `accessibility_command = ["a11y-atspi"]` (the server appends `[--app NAME] --max-nodes N`). It reads the
+application that has the active window, or the one `--app` names, and prints roles, names, states, actions, values
+(never a password) and positions.
+
+What a real run showed (Ubuntu 26.04, GNOME 50.1, Wayland):
+
+- Roles, names, states and actions come out for GTK 4 (a test window and GNOME Calculator: 45 buttons with the
+  `Click` action) as the application says them (Calculator names most of its keys `0`: Python's Atspi says the
+  same, it is the application).
+- **AT-SPI's screen coordinates cannot be trusted on any toolkit.** A native Wayland window reports its window
+  coordinates as screen coordinates (a window at (1080, 289) said (0, 0)); **GTK 4 does the same on X11** (an
+  XWayland window at (1080, 1369) said (0, 0)); Qt and Electron give real ones. A real (0, 0) cannot be told from
+  one that is not, so the helper does not use them: an element's desktop position is its window's position plus its
+  position in the window, and the window's position comes from something that knows it. For a window on the X
+  server (XWayland, or an X11 session) that is the X server, matched by process and title (and `_GTK_FRAME_EXTENTS`,
+  the shadow a GTK window leaves inside its X window). For a **native Wayland window nothing tells**:
+  `org.gnome.Shell.Introspect.GetWindows` is `Access denied` to an ordinary client and gnome-shell's own AT-SPI tree
+  has no application windows. Those elements get no position (the root says why), so the server refuses to click
+  them by index and the model clicks them by their place in a screenshot. A GNOME Shell extension is the way to give
+  them one ([#49](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/49)).
+- Checked end to end with `scripts/gnome-input-check/a11y_check.py`: a test window in four ways (Wayland and X11,
+  full screen and an ordinary window), the helper's position of its label, the pointer sent there through
+  `input-portal`, and where the window itself saw it. X11: exact (0 px off), including a floating window the window
+  manager placed. Wayland: no position, as it must be.
+- Chrome's tree can be just the window until Chrome turns its own accessibility on (it did, with accessibility just
+  enabled); restarting it, or `--force-renderer-accessibility`, fills it in.
+
 Other Linux desktops are not covered (the helpers use GNOME's Mutter for the monitor layout).
