@@ -149,6 +149,10 @@ max_long_edge = 1568
 accessibility_command = ["a11y-atspi"]
 window_list_command = ["a11y-atspi", "windows"]
 
+# `ime_state` on a GNOME desktop whose input method is fcitx5 with Mozc (docs/setup.md section 7): answers "off" when
+# fcitx5 is inactive and "unknown" otherwise (Mozc's own modes cannot be read), so the model types a letter and looks.
+# ime_command = ["/path/to/scripts/linux-ime/fcitx5-ime-state.sh"]
+
 [profiles.gnome-via-hid.capture]
 backend = "session"
 command = ["capture-portal"]
