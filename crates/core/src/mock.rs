@@ -2,6 +2,7 @@
 
 use std::sync::Mutex;
 
+use crate::accessibility::{AccessibilityBackend, UiNode, UiRequest, UiTree};
 use crate::capture::{Capture, CaptureBackend};
 use crate::error::{Error, Result};
 use crate::geometry::{Point, Rect, Size};
@@ -86,6 +87,116 @@ impl CaptureBackend for MockCapture {
                 height: size.height,
             },
         })
+    }
+}
+
+/// Answers with a fixed tree and records what was asked.
+pub struct MockAccessibility {
+    tree: Mutex<UiTree>,
+    requests: Mutex<Vec<UiRequest>>,
+}
+
+impl MockAccessibility {
+    pub fn new(tree: UiTree) -> Self {
+        Self {
+            tree: Mutex::new(tree),
+            requests: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Replaces the tree the next snapshot returns (the UI changed).
+    pub fn set_tree(&self, tree: UiTree) {
+        *self.tree.lock().unwrap() = tree;
+    }
+
+    pub fn requests(&self) -> Vec<UiRequest> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+impl Default for MockAccessibility {
+    fn default() -> Self {
+        Self::new(sample_tree())
+    }
+}
+
+impl AccessibilityBackend for MockAccessibility {
+    fn snapshot(&self, request: &UiRequest) -> Result<UiTree> {
+        self.requests.lock().unwrap().push(request.clone());
+        let mut tree = self.tree.lock().unwrap().clone();
+        if tree.nodes.len() > request.max_nodes {
+            tree.nodes.truncate(request.max_nodes);
+            tree.truncated = true;
+        }
+        Ok(tree)
+    }
+}
+
+fn node(
+    index: u32,
+    parent: Option<u32>,
+    role: &str,
+    name: Option<&str>,
+    bounds: Option<Rect>,
+) -> UiNode {
+    UiNode {
+        index,
+        parent,
+        depth: u32::from(parent.is_some()),
+        role: role.into(),
+        name: name.map(Into::into),
+        description: None,
+        value: None,
+        states: vec!["enabled".into(), "showing".into()],
+        actions: Vec::new(),
+        bounds,
+    }
+}
+
+/// A window on the 1080p primary monitor with a button, a disabled button, a text field and a
+/// label that has no position.
+pub fn sample_tree() -> UiTree {
+    let rect = |x, y, width, height| {
+        Some(Rect {
+            x,
+            y,
+            width,
+            height,
+        })
+    };
+    let mut ok = node(
+        2,
+        Some(0),
+        "push button",
+        Some("OK"),
+        rect(800, 600, 100, 40),
+    );
+    ok.actions = vec!["click".into()];
+    let mut off = node(
+        3,
+        Some(0),
+        "push button",
+        Some("Apply"),
+        rect(920, 600, 100, 40),
+    );
+    off.states = vec!["disabled".into(), "showing".into()];
+    let mut field = node(4, Some(0), "text", Some("Name"), rect(800, 500, 220, 30));
+    field.value = Some("hello".into());
+    UiTree {
+        nodes: vec![
+            node(
+                0,
+                None,
+                "window",
+                Some("Settings"),
+                rect(700, 400, 400, 300),
+            ),
+            node(1, Some(0), "label", Some("Hint"), None),
+            ok,
+            off,
+            field,
+        ],
+        truncated: false,
     }
 }
 

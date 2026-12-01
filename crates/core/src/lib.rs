@@ -11,6 +11,7 @@
 //! conversion goes through [`image_to_desktop`] and [`desktop_to_hid`], so the
 //! rounding rule is defined in exactly one place: **pixel centre, then floor**.
 
+pub mod accessibility;
 pub mod capture;
 pub mod error;
 pub mod geometry;
@@ -19,6 +20,7 @@ pub mod key;
 pub mod mock;
 pub mod monitor;
 
+pub use accessibility::{AccessibilityBackend, UiNode, UiRequest, UiTree};
 pub use capture::{Capture, CaptureBackend};
 pub use error::{Error, Result};
 pub use geometry::{

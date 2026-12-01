@@ -4,12 +4,14 @@
 //! Failures of an operation (unknown monitor, unreachable monitor, backend error) are
 //! returned as tool results with `isError` set, so the model sees them and can react.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine;
 use computer_use_core::{
-    fit_long_edge, image_rect_to_source, image_to_desktop, CaptureBackend, Error, InputBackend,
-    KeyCombo, MouseButton, Point, Rect, ScreenshotMeta, Size,
+    fit_long_edge, image_rect_to_source, image_to_desktop, AccessibilityBackend, CaptureBackend,
+    Error, InputBackend, KeyCombo, MouseButton, Point, Rect, ScreenshotMeta, Size, UiNode,
+    UiRequest, UiTree,
 };
 use rmcp::{
     handler::server::wrapper::Parameters,
@@ -23,6 +25,7 @@ use rmcp::{
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+pub mod accessibility;
 pub mod config;
 pub mod foreground;
 pub mod ime;
@@ -52,6 +55,11 @@ pub struct ComputerUse {
     blocked_keys: Arc<Vec<KeyCombo>>,
     /// Where `ime_state` reads the focused window's IME state from, when there is a way to.
     ime: Option<Arc<dyn ime::ImeSource>>,
+    /// Where `ui_tree` reads the UI tree from, when there is a way to.
+    accessibility: Option<Arc<dyn AccessibilityBackend>>,
+    /// The latest UI tree and its id: what `element_index` refers to.
+    ui_snapshot: Arc<Mutex<Option<(u64, UiTree)>>>,
+    next_snapshot_id: Arc<AtomicU64>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -148,12 +156,62 @@ pub struct ClickParams {
     /// neither to click where the pointer already is.
     pub x: Option<i32>,
     pub y: Option<i32>,
+    /// Click the centre of this element of the latest `ui_tree` instead of a position. Not
+    /// together with x and y.
+    pub element_index: Option<u32>,
+    /// The `snapshot_id` the `element_index` came from. If a later `ui_tree` replaced that
+    /// snapshot the click is refused, because the index could name another element by now.
+    pub snapshot_id: Option<u64>,
     /// Defaults to left.
     pub button: Option<Button>,
     /// 1 for a click, 2 for a double click, 3 for a triple click. Defaults to 1.
     pub count: Option<u8>,
     #[serde(flatten)]
     pub after: After,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UiTreeParams {
+    /// Only the application or window whose name contains this (case-insensitive). Defaults
+    /// to the application that has the focus.
+    pub app: Option<String>,
+    /// Only elements whose name, description or value contains this (case-insensitive).
+    pub query: Option<String>,
+    /// Only elements whose role contains this (case-insensitive), e.g. `button`.
+    pub role: Option<String>,
+    /// Read at most this many nodes (default 300, at most 2000).
+    pub max_nodes: Option<usize>,
+}
+
+/// The default and the largest `max_nodes` of `ui_tree`.
+pub const DEFAULT_UI_NODES: usize = 300;
+pub const MAX_UI_NODES: usize = 2000;
+
+fn contains_ci(haystack: Option<&str>, needle: &str) -> bool {
+    haystack.is_some_and(|h| h.to_lowercase().contains(&needle.to_lowercase()))
+}
+
+fn ui_node_json(node: &UiNode) -> serde_json::Value {
+    let mut json = serde_json::json!({"index": node.index, "role": node.role});
+    if let Some(parent) = node.parent {
+        json["parent"] = parent.into();
+    }
+    if let Some(name) = &node.name {
+        json["name"] = name.as_str().into();
+    }
+    if let Some(value) = &node.value {
+        json["value"] = value.as_str().into();
+    }
+    if !node.states.is_empty() {
+        json["states"] = node.states.clone().into();
+    }
+    if !node.actions.is_empty() {
+        json["actions"] = node.actions.clone().into();
+    }
+    if let Some(bounds) = node.bounds {
+        json["bounds"] = serde_json::json!(bounds);
+    }
+    json
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -262,7 +320,16 @@ impl ComputerUse {
             confirm_keys: Arc::default(),
             blocked_keys: Arc::default(),
             ime: None,
+            accessibility: None,
+            ui_snapshot: Arc::default(),
+            next_snapshot_id: Arc::new(AtomicU64::new(1)),
         }
+    }
+
+    /// Gives `ui_tree` (and `click` by `element_index`) a way to read the UI tree of the target.
+    pub fn with_accessibility(mut self, backend: Arc<dyn AccessibilityBackend>) -> Self {
+        self.accessibility = Some(backend);
+        self
     }
 
     /// Gives `ime_state` a way to read the IME state of the focused window (on the target machine).
@@ -339,6 +406,65 @@ impl ComputerUse {
             .ok_or(Error::MonitorNotFound(meta.monitor))?;
         input.capabilities().ensure_reach(&monitor)?;
         Ok(image_to_desktop(&meta, p))
+    }
+
+    /// Checks that a desktop position is on a monitor the input backend can reach.
+    fn reach_desktop(&self, input: &dyn InputBackend, p: Point) -> Result<(), Error> {
+        let monitor = self
+            .capture
+            .monitors()?
+            .into_iter()
+            .find(|m| {
+                let r = m.rect;
+                p.x >= r.x
+                    && i64::from(p.x) < i64::from(r.x) + i64::from(r.width)
+                    && p.y >= r.y
+                    && i64::from(p.y) < i64::from(r.y) + i64::from(r.height)
+            })
+            .ok_or_else(|| {
+                Error::InvalidArgument(format!(
+                    "the element is at desktop ({}, {}), which is outside every monitor",
+                    p.x, p.y
+                ))
+            })?;
+        input.capabilities().ensure_reach(&monitor)
+    }
+
+    /// The centre of an element of the latest `ui_tree`, in desktop pixels. Refuses a snapshot
+    /// that a later `ui_tree` replaced, and an element that cannot be clicked, so that nothing
+    /// is sent to a position that was only guessed.
+    fn element_center(&self, index: u32, snapshot_id: Option<u64>) -> Result<Point, Error> {
+        let guard = self.ui_snapshot.lock().unwrap();
+        let Some((id, tree)) = guard.as_ref() else {
+            return Err(Error::InvalidArgument(
+                "call ui_tree first: element_index refers to its latest result".into(),
+            ));
+        };
+        if snapshot_id.is_some_and(|given| given != *id) {
+            return Err(Error::InvalidArgument(format!(
+                "snapshot {} was replaced by snapshot {id}; call ui_tree again and use the new indices",
+                snapshot_id.unwrap_or_default()
+            )));
+        }
+        let node = tree.nodes.get(index as usize).ok_or_else(|| {
+            Error::InvalidArgument(format!(
+                "no element {index} in snapshot {id} ({} elements)",
+                tree.nodes.len()
+            ))
+        })?;
+        if node.is_unavailable() {
+            return Err(Error::InvalidArgument(format!(
+                "element {index} ({}) is {}",
+                node.role,
+                node.states.join(", ")
+            )));
+        }
+        node.center().ok_or_else(|| {
+            Error::InvalidArgument(format!(
+                "element {index} ({}) has no position on screen; use another element or the screenshot",
+                node.role
+            ))
+        })
     }
 
     /// Captures a monitor (`None` = the primary one), downscales it, and makes it the latest
@@ -446,6 +572,64 @@ impl ComputerUse {
                 let json = serde_json::to_string(&capture.monitors()?)
                     .map_err(|e| Error::Backend(e.to_string()))?;
                 Ok(text(json))
+            })
+            .await,
+        )
+    }
+
+    /// Read the UI tree of the focused application (or `app`) from the accessibility API: roles,
+    /// names, states, actions and where each element is (desktop pixels). Returns a
+    /// `snapshot_id` and the matching elements with an `index`; `click` takes that `element_index`
+    /// (with the `snapshot_id`) and clicks the element's centre through the normal input backend.
+    /// `query` and `role` only filter what is shown; indices are those of the whole tree. A new
+    /// call replaces the previous snapshot. An error means this setup has no way to read it; then
+    /// work from the screenshot.
+    #[tool(annotations(read_only_hint = true))]
+    async fn ui_tree(&self, Parameters(p): Parameters<UiTreeParams>) -> CallToolResult {
+        let Some(backend) = self.accessibility.clone() else {
+            return finish(Err(Error::Backend(
+                "this setup cannot read the UI tree (the profile has no accessibility_command)"
+                    .into(),
+            )));
+        };
+        let this = self.clone();
+        finish(
+            blocking(move || {
+                let max_nodes = p.max_nodes.unwrap_or(DEFAULT_UI_NODES);
+                if !(1..=MAX_UI_NODES).contains(&max_nodes) {
+                    return Err(Error::InvalidArgument(format!(
+                        "max_nodes must be between 1 and {MAX_UI_NODES}"
+                    )));
+                }
+                let tree = backend.snapshot(&UiRequest {
+                    app: p.app.clone(),
+                    max_nodes,
+                })?;
+                tree.validate()?;
+                let shown: Vec<serde_json::Value> = tree
+                    .nodes
+                    .iter()
+                    .filter(|n| {
+                        p.query.as_deref().is_none_or(|q| {
+                            contains_ci(n.name.as_deref(), q)
+                                || contains_ci(n.description.as_deref(), q)
+                                || contains_ci(n.value.as_deref(), q)
+                        }) && p
+                            .role
+                            .as_deref()
+                            .is_none_or(|r| contains_ci(Some(&n.role), r))
+                    })
+                    .map(ui_node_json)
+                    .collect();
+                let id = this.next_snapshot_id.fetch_add(1, Ordering::Relaxed);
+                let result = serde_json::json!({
+                    "snapshot_id": id,
+                    "total": tree.nodes.len(),
+                    "truncated": tree.truncated,
+                    "nodes": shown,
+                });
+                *this.ui_snapshot.lock().unwrap() = Some((id, tree));
+                Ok(text(result.to_string()))
             })
             .await,
         )
@@ -586,6 +770,28 @@ impl ComputerUse {
                 }
                 let button: MouseButton = p.button.unwrap_or(Button::Left).into();
                 let at = optional_point(p.x, p.y)?;
+                let at = match (p.element_index, at) {
+                    (Some(_), Some(_)) => {
+                        return Err(Error::InvalidArgument(
+                            "give element_index, or x and y, not both".into(),
+                        ))
+                    }
+                    (None, _) if p.snapshot_id.is_some() => {
+                        return Err(Error::InvalidArgument(
+                            "snapshot_id goes with element_index".into(),
+                        ))
+                    }
+                    (Some(index), None) => {
+                        let center = this.element_center(index, p.snapshot_id)?;
+                        this.reach_desktop(&*input, center)?;
+                        input.mouse_move(center)?;
+                        let mut message = format!("clicked {button:?} x{count} on element {index}");
+                        message.push_str(&format!(" at desktop ({}, {})", center.x, center.y));
+                        input.mouse_click(button, count)?;
+                        return this.report(&p.after, text(message));
+                    }
+                    (None, at) => at,
+                };
                 let mut message = format!("clicked {button:?} x{count}");
                 if let Some(at) = at {
                     let to = this.locate(&*input, at)?;
@@ -744,6 +950,13 @@ impl ComputerUse {
                  reach the UAC prompt or the sign-in screen); nothing switches by itself.",
                 names.join(", ")
             ));
+        }
+        if self.accessibility.is_some() {
+            text.push_str(
+                " `ui_tree` lists the UI's elements with names and positions; `click` can take its \
+                 `element_index` (with the `snapshot_id`) instead of coordinates. Positions from the \
+                 tree can lag behind the screen, so look at a screenshot when it matters.",
+            );
         }
         if self.ime.is_some() {
             text.push_str(

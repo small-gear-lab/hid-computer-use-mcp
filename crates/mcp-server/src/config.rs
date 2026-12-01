@@ -15,6 +15,7 @@ use serde::Deserialize;
 
 use computer_use_core::{CaptureBackend, InputBackend};
 
+use crate::accessibility::CommandAccessibility;
 use crate::foreground::CommandWindows;
 use crate::ime::CommandIme;
 use crate::safety::{self, SafeInput, SafetyPolicy, SystemClock};
@@ -41,6 +42,11 @@ pub struct Profile {
     /// ime` on Windows). Defaults to the `sendinput` input command followed by `ime`; without it,
     /// and for any other input backend, `ime_state` answers that it cannot be read.
     pub ime_command: Option<Vec<String>>,
+    /// Prints the UI tree of the target as JSON, for the `ui_tree` tool and `click` by
+    /// `element_index`: the accessibility backend. The server appends `[--app NAME] --max-nodes N`;
+    /// the output format is described in `crates/mcp-server/src/accessibility.rs`. There is no
+    /// default: without it, `ui_tree` answers that it cannot be read.
+    pub accessibility_command: Option<Vec<String>>,
     /// Other input backends, chosen per call with the `via` argument of the input tools (for
     /// example `hid` next to a software default, for the UAC prompt or the sign-in screen).
     /// The default stays `input`; nothing switches by itself. Each gets the same safeguards.
@@ -389,6 +395,11 @@ impl Profile {
         if let Some(command) = ime_command {
             non_empty(&command, "ime_command")?;
             server = server.with_ime_source(Arc::new(CommandIme::new(command)));
+        }
+        if let Some(command) = &self.accessibility_command {
+            non_empty(command, "accessibility_command")?;
+            server =
+                server.with_accessibility(Arc::new(CommandAccessibility::new(command.clone())));
         }
         Ok(server)
     }
