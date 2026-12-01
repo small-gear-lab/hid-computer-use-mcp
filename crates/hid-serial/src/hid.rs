@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use computer_use_core::{
-    desktop_to_hid, Capabilities, CaptureBackend, Error, HidSpace, InputBackend, KeyCombo,
+    desktop_to_hid, Capabilities, CaptureBackend, Check, Error, HidSpace, InputBackend, KeyCombo,
     MonitorReach, MouseButton, Point, PointerKind, Result,
 };
 
@@ -70,6 +70,24 @@ fn button(b: MouseButton) -> Button {
     }
 }
 
+impl HidInput {
+    /// Whether the device's emergency stop is engaged. A `ping` is answered during a stop, and the
+    /// `stop` event is sent only when the button is pressed, so a host that connects to a device that
+    /// is already stopped is not told. A relative move of zero is refused by the stop gate like any
+    /// movement and, when the gate is open, sends nothing to the target (the firmware's loop does not
+    /// run for 0, 0), so it tells the two apart without any effect.
+    fn stop_check(&self) -> Check {
+        match self.client.call(Command::MouseMoveRel { dx: 0, dy: 0 }) {
+            Ok(_) => Check::ok("hid.stop", "the emergency stop is not engaged"),
+            Err(e) if e.to_string().contains("emergency stop") => Check::fail(
+                "hid.stop",
+                "the emergency stop is engaged on the device: every input is refused until it is released (KEY2)",
+            ),
+            Err(e) => Check::warn("hid.stop", format!("could not tell whether the emergency stop is engaged: {e}")),
+        }
+    }
+}
+
 impl InputBackend for HidInput {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
@@ -123,6 +141,46 @@ impl InputBackend for HidInput {
     fn key(&self, combo: &KeyCombo) -> Result<()> {
         let (modifiers, usage) = combo_tap(self.layout, combo).map_err(Error::InvalidArgument)?;
         self.send(Command::KeyTap { modifiers, usage })
+    }
+
+    fn checks(&self) -> Vec<Check> {
+        let mut checks = Vec::new();
+        match self.monitors.monitors() {
+            Ok(monitors) if self.hid_space.rect(&monitors).is_none() => checks.push(Check::fail(
+                "hid.space",
+                format!(
+                    "hid_space {:?} does not match any monitor, so a click cannot be placed",
+                    self.hid_space
+                ),
+            )),
+            Ok(_) => checks.push(Check::ok(
+                "hid.space",
+                format!("hid_space {:?} matches a monitor", self.hid_space),
+            )),
+            Err(e) => checks.push(Check::warn(
+                "hid.space",
+                format!("cannot read the monitors to check hid_space: {e}"),
+            )),
+        }
+        // A ping opens the connection (and says hello) if it is not open yet: nothing is typed or moved.
+        match self.client.call(Command::Ping) {
+            Ok(_) => {
+                let detail = match self.client.device_info() {
+                    Some(info) => format!(
+                        "answers; device {:?}, firmware {:?}, protocol {}, features [{}]",
+                        info.device,
+                        info.firmware,
+                        info.protocol,
+                        info.features.join(", ")
+                    ),
+                    None => "answers".to_string(),
+                };
+                checks.push(Check::ok("hid.device", detail));
+                checks.push(self.stop_check());
+            }
+            Err(e) => checks.push(Check::fail("hid.device", e.to_string())),
+        }
+        checks
     }
 
     fn type_text(&self, text: &str) -> Result<()> {

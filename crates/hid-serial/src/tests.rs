@@ -474,3 +474,65 @@ fn real_device_answers_hello_and_ping() {
     eprintln!("device: {info:?}");
     assert_eq!(info.protocol, PROTOCOL_VERSION);
 }
+
+// ---- checks (the doctor tool) ----------------------------------------------------
+
+#[test]
+fn checks_report_a_device_that_answers_and_say_what_it_is() {
+    let device = SimulatedDevice::new();
+    let checks = input(&device, HidSpace::Primary).checks();
+    let by_name = |name: &str| checks.iter().find(|c| c.name == name).unwrap().clone();
+    assert_eq!(by_name("hid.device").status, computer_use_core::Health::Ok);
+    assert!(
+        by_name("hid.device").detail.contains("protocol"),
+        "{}",
+        by_name("hid.device").detail
+    );
+    assert_eq!(by_name("hid.space").status, computer_use_core::Health::Ok);
+    assert!(
+        device.actions().is_empty(),
+        "a check moves and types nothing"
+    );
+}
+
+#[test]
+fn checks_fail_for_an_unplugged_device_and_for_a_hid_space_that_matches_no_monitor() {
+    let device = SimulatedDevice::new();
+    device.set_plugged(false);
+    let checks = input(&device, HidSpace::Monitor(7)).checks();
+    let status = |name: &str| checks.iter().find(|c| c.name == name).unwrap().status;
+    assert_eq!(status("hid.device"), computer_use_core::Health::Fail);
+    assert_eq!(status("hid.space"), computer_use_core::Health::Fail);
+}
+
+#[test]
+fn checks_see_an_emergency_stop_that_was_engaged_before_the_host_connected() {
+    // The device sends its `stop` event when the button is pressed; a host that connects later is
+    // not told, and a ping is answered during a stop. The zero-length move is what tells.
+    let device = SimulatedDevice::new();
+    device.press_stop();
+    let backend = input(&device, HidSpace::Primary);
+    let checks = backend.checks();
+    let by_name = |name: &str| checks.iter().find(|c| c.name == name).unwrap().clone();
+    assert_eq!(by_name("hid.device").status, computer_use_core::Health::Ok);
+    assert_eq!(by_name("hid.stop").status, computer_use_core::Health::Fail);
+    assert!(
+        by_name("hid.stop").detail.contains("KEY2"),
+        "{}",
+        by_name("hid.stop").detail
+    );
+    // the stop's own release of everything is the only thing the device did; the check added nothing
+    assert_eq!(device.actions(), vec![Action::ReleaseAll]);
+
+    device.release_stop();
+    let checks = backend.checks();
+    assert_eq!(
+        checks.iter().find(|c| c.name == "hid.stop").unwrap().status,
+        computer_use_core::Health::Ok
+    );
+    assert_eq!(
+        device.actions(),
+        vec![Action::ReleaseAll],
+        "still nothing sent to the target"
+    );
+}

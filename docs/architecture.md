@@ -46,6 +46,17 @@ when no tree can be read. A tree that fails to read after the action has happene
 Acting through the platform's own actions (invoke, set value) would bypass the input backend, so
 it is not part of this pillar; if it is ever added it is opt-in per profile and off by default.
 
+## Checking the setup
+
+The `doctor` tool asks each part what it can say about itself and sends no input. An input backend
+answers through `InputBackend::checks` (default: nothing): the USB device through a ping and its
+emergency stop, the safeguards (`SafeInput`) through the stop file and the `allow_windows` rule against
+the window that has the focus now. The server adds the capture backend, which monitors each input
+reaches, and one read of each helper on the target (IME state, window list, a one-node UI tree).
+Statuses are `ok`, `warn` (works, but may not do what is expected: a monitor the input cannot reach, a
+focused window that is not allowed), `fail` and `off` (not set up in this profile); the answer's `ok`
+is false only when something failed. The slow helpers run side by side, each under its own timeout.
+
 ## Terms
 
 - **Desktop pixels**: positions on the target's virtual desktop in physical pixels. The origin
