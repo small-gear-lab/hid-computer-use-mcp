@@ -4,7 +4,7 @@ use crate::error::{Error, Result};
 use crate::geometry::{Point, Rect};
 use crate::health::Check;
 use crate::key::KeyCombo;
-use crate::monitor::{bounding_rect, Monitor};
+use crate::monitor::{bounding_rect, desktop_to_logical, logical_bounding_rect, Monitor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MouseButton {
@@ -34,6 +34,11 @@ pub enum PointerKind {
 pub enum HidSpace {
     Primary,
     VirtualDesktop,
+    /// The compositor's logical layout (GNOME/Mutter): the range covers the bounding rectangle of the monitors in
+    /// *logical* pixels. Same as `VirtualDesktop` when every monitor has the same scale; with different scales
+    /// (125 % next to 100 %) the desktop pixels are not proportional to the logical ones, and a click aimed with
+    /// `VirtualDesktop` lands far from where it was aimed (measured: 100 px off).
+    LogicalDesktop,
     Monitor(usize),
 }
 
@@ -42,7 +47,19 @@ impl HidSpace {
         match self {
             HidSpace::Primary => monitors.iter().find(|m| m.primary).map(|m| m.rect),
             HidSpace::VirtualDesktop => bounding_rect(monitors),
+            HidSpace::LogicalDesktop => logical_bounding_rect(monitors),
             HidSpace::Monitor(i) => monitors.iter().find(|m| m.index == *i).map(|m| m.rect),
+        }
+    }
+}
+
+impl HidSpace {
+    /// A desktop pixel in the coordinates of [`HidSpace::rect`]: the same pixel for every space but
+    /// `LogicalDesktop`, where `rect` is in logical pixels and so is the result.
+    pub fn place(&self, monitors: &[Monitor], p: Point) -> Point {
+        match self {
+            HidSpace::LogicalDesktop => desktop_to_logical(monitors, p).unwrap_or(p),
+            _ => p,
         }
     }
 }

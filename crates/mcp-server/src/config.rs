@@ -210,12 +210,13 @@ impl From<LayoutConfig> for Layout {
     }
 }
 
-/// `"primary"`, `"virtual_desktop"` or `{ monitor = 1 }`.
+/// `"primary"`, `"virtual_desktop"`, `"logical_desktop"` or `{ monitor = 1 }`.
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HidSpaceConfig {
     Primary,
     VirtualDesktop,
+    LogicalDesktop,
     Monitor(usize),
 }
 
@@ -224,6 +225,7 @@ impl From<HidSpaceConfig> for computer_use_core::HidSpace {
         match c {
             HidSpaceConfig::Primary => Self::Primary,
             HidSpaceConfig::VirtualDesktop => Self::VirtualDesktop,
+            HidSpaceConfig::LogicalDesktop => Self::LogicalDesktop,
             HidSpaceConfig::Monitor(i) => Self::Monitor(i),
         }
     }

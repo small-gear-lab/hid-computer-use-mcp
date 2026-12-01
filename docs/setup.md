@@ -382,13 +382,22 @@ The device is a serial port and a keyboard and mouse at once, so it can be plugg
 server: the desktop then is the target, which is how `ui_tree` -> `click` by `element_index` -> the device -> the click
 was checked end to end (`scripts/gnome-input-check/hid_click_check.py`).
 
-- **`hid_space = "virtual_desktop"`.** On this desktop (Ubuntu 26.04, GNOME 50, Mutter) the device's absolute range
-  covers the **whole desktop**, the bounding rectangle of all monitors, not the primary monitor. With the default
-  `primary` a click aimed at the middle of a window on the primary monitor landed 396 px too low (x was right): the
-  four monitors here span (0, 0) to (4080, 2450), and the middle of the primary one (y 289 to 1369) is not the middle of
-  that. With `virtual_desktop` the click lands in the middle of the label, **0 px off** on X11 windows, full screen and
-  ordinary (`doctor` cannot tell the two apart: it reports `hid.space` as `ok` for both, because both match a monitor).
-  The `[profiles.gnome-via-hid]` example in `config.example.toml` has it.
+- **`hid_space = "logical_desktop"`.** On this desktop (Ubuntu 26.04, GNOME 50, Mutter) the device's absolute range
+  covers the **whole desktop**, the bounding rectangle of all monitors **in the compositor's logical pixels**, not the
+  primary monitor. With the default `primary` a click aimed at the middle of a window on the primary monitor landed
+  396 px too low (x was right): the four monitors here span (0, 0) to (4080, 2450), and the middle of the primary one
+  (y 289 to 1369) is not the middle of that. With `virtual_desktop` (the bounding rectangle of the project's desktop
+  pixels) the click lands in the middle of the label, **0 px off**, **while every monitor has the same scale**. With
+  HDMI-1 at 125 % next to monitors at 100 % it landed (+103.5, +90.5) px off: the desktop pixels are the logical
+  positions times the largest scale (1.25) but each monitor keeps its physical size, so that rectangle (4830 x 2791)
+  is not the logical one (4080 x 2449) times one number. `logical_desktop` takes the pixel to the logical layout
+  through the monitor it is on (and that monitor's own scale) before it becomes a position in the device's range.
+  `doctor` cannot tell the spaces apart (it reports `hid.space` as `ok` for all of them, because each matches a
+  monitor). The `[profiles.gnome-via-hid]` example in `config.example.toml` has it.
+- **Checked at 125 %.** With HDMI-1 at 125 % next to monitors at 100 % (one of them rotated), `logical_desktop` lands
+  the click within 0.5 px of the middle on Wayland windows on every monitor. X11 (XWayland) windows are not right there:
+  the helper's position for them is twice the real one ([#58](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/58)),
+  so `click` by element on an X11 window is wrong or refused at a fractional scale; at 100 % everywhere it is exact.
 - **The serial port needs a group or a rule.** `/dev/ttyACM*` is `root:dialout`, mode 660. Adding yourself to
   `dialout` works only for sessions that start after the user manager restarts: with lingering on (the user manager
   keeps running across log-outs) a fresh log-in still has the old groups; a reboot, or a udev rule that tags the device

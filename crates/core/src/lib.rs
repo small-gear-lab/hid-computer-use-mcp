@@ -31,4 +31,6 @@ pub use geometry::{
 pub use health::{Check, Health};
 pub use input::{Capabilities, HidSpace, InputBackend, MonitorReach, MouseButton, PointerKind};
 pub use key::{Key, KeyCombo, KeyParseError, Modifier, NamedKey};
-pub use monitor::{bounding_rect, Monitor};
+pub use monitor::{
+    bounding_rect, desktop_to_logical, largest_scale, logical_bounding_rect, Monitor,
+};

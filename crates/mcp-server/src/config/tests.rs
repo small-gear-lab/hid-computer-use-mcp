@@ -252,6 +252,7 @@ fn the_hid_serial_backend_is_configured_and_reaches_what_hid_space_says() {
     // building does not open the port; that happens on first use
     assert!(build("").unwrap().is_ok());
     assert!(build("hid_space = \"virtual_desktop\"").unwrap().is_ok());
+    assert!(build("hid_space = \"logical_desktop\"").unwrap().is_ok());
     assert!(build("hid_space = { monitor = 1 }").unwrap().is_ok());
     assert!(build("hid_space = \"everywhere\"").is_err());
     assert!(build("hid_spac = \"primary\"").is_err());
