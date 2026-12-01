@@ -1,5 +1,5 @@
 // Run with: gjs -m test-policy.js   (no Shell needed)
-import {emptyConfig, parseConfig, isAllowed, canList, withAllowed, withListAllowed, pickWindow} from './policy.js';
+import {emptyConfig, parseConfig, isAllowed, canList, withAllowed, withListAllowed, pickWindow, titleWithSuffix} from './policy.js';
 
 let failures = 0;
 function check(name, ok) {
@@ -66,6 +66,17 @@ check('two with the same title is ambiguous', pickWindow(windows, 30, 'same').ki
 check('a title that matches none is ambiguous', pickWindow(windows, 40, 'zzz').kind === 'ambiguous');
 check('a process with no window is none', pickWindow(windows, 99, 'one').kind === 'none');
 check('the pid decides before the title', pickWindow(windows, 10, 'only').window.title === 'one');
+
+// --- the name AT-SPI gives has something added after " - " (Chrome adds the profile name)
+const chrome = [w(50, 'Chatwork - Google Chrome'), w(50, 'Sheet - Google Chrome'), w(50, 'Drive - Google Chrome')];
+check('a title with the profile name added picks its window', pickWindow(chrome, 50, 'Sheet - Google Chrome - Marie').window.title === 'Sheet - Google Chrome');
+check('the exact title still wins', pickWindow(chrome, 50, 'Drive - Google Chrome').window.title === 'Drive - Google Chrome');
+check('a name that is the title of none and the prefix of none is ambiguous', pickWindow(chrome, 50, 'Other - Google Chrome - Marie').kind === 'ambiguous');
+check('two windows with the same title are still ambiguous with a suffix', pickWindow([w(60, 'A - Chrome'), w(60, 'A - Chrome')], 60, 'A - Chrome - Marie').kind === 'ambiguous');
+check('two titles that are prefixes of the name are ambiguous, not a guess', pickWindow([w(70, 'A'), w(70, 'A - B')], 70, 'A - B - Marie').kind === 'ambiguous');
+check('a prefix needs the " - " after it', !titleWithSuffix('Chat', 'Chatwork - Google Chrome') && titleWithSuffix('Chat', 'Chat - Chrome'));
+check('an empty title is not a prefix of anything', !titleWithSuffix('', ' - x') && !titleWithSuffix('', ''));
+check('an exact match is not a "suffix" case', !titleWithSuffix('A', 'A'));
 
 print(failures === 0 ? '\nall passed' : `\n${failures} failed`);
 imports.system.exit(failures === 0 ? 0 : 1);

@@ -317,6 +317,12 @@ What a real run showed (Ubuntu 26.04, GNOME 50.1, Wayland):
 - Chrome's tree can be just the window until Chrome turns its own accessibility on (it did, with accessibility just
   enabled); restarting it, or `--force-renderer-accessibility`, fills it in.
 
+- **Chrome needs `--force-renderer-accessibility`.** It builds the tree of a page only when asked to: without the flag
+  a window is the frame and a few panels (9 nodes), however many accessibility modes `chrome://accessibility` shows
+  ticked: those are held only while that page is open and are gone when it is opened again or closed. Start Chrome
+  with `--force-renderer-accessibility` (put it in the launcher script of the machine). With it a Chrome window of
+  2000 nodes is read in about half a second (the position, the actions and the rest of a node are asked for at once;
+  asked one after the other it was 5 s).
 - **Which window `ui_tree` reads.** Without `app` it reads the window that is **active and showing**: a minimized or
   off-screen window can keep saying `active` (a Chrome window did, with `minimized` and `offscreen` next to it) and
   cannot have the focus. With `app` it skips the title bars Mutter draws around X11 windows (an application named
@@ -362,6 +368,10 @@ What it does and does not do:
 - **What it tells.** `Locate(pid, title)` returns the position of **a window the caller already names** (it has the
   process and the title from AT-SPI) and nothing about any other window: an allowed program does not learn the titles
   of windows it did not ask about, and it is not shown any contents.
+  The window is found by its process and its title. Chrome adds the profile name to a window's name in AT-SPI
+  ("Chatwork - Google Chrome" is "Chatwork - Google Chrome - Marie"), so when no window has the very title, the one
+  whose title is that name without " - profile" is taken, if exactly one is. Without that, a program with several
+  windows such as Chrome got no position for any of them (measured: 0 of 2000 nodes had one).
 - **Listing the windows is a permission of its own, per program** (`"list": true` in that program's entry in the
   configuration; off unless it is exactly `true`). `List()` returns every window a person would call one (normal
   windows and dialogs; not panels or popups) with its title, class, frame, focus and minimized state, which is
