@@ -240,6 +240,12 @@ What the first real run of `capture-portal` showed:
   region out and brings it back to the monitor's own physical size (Lanczos), so the capture still has
   the size the server expects. This is slower: the portal took about 3.2 s for the 5100x3061 picture (about
   0.7 s at integer scales), plus about 0.6 s of the helper's own work, so about 4 s per capture.
+- **Capturing one monitor at a time from a ScreenCast stream** (`cargo run --release -p helper-portal --example
+  probe_screencast`, same session and stored token as `input-portal`, so no dialog): each monitor has a stream at
+  its own resolution, and a frame arrives in about 0.1-0.2 s, but **only when the monitor's picture changes**; a
+  monitor with nothing moving sent none in 15 s, six times over. So reading one frame on demand cannot replace
+  the Screenshot portal alone. A resident consumer that keeps the latest frame, with the portal as the fallback
+  until the first frame arrives, could make fractional scales fast; it is not built (issue #16).
 - A monitor that is **rotated** shows its mode on its side. Mutter reports the mode (1920x1080) and a
   `transform` (1 = 90) separately, and the helper used to ignore the transform, which made the desktop look
   wider than the picture and every capture fail. The values are Mutter's own (`gdctl`): 0 normal, 1 = 90,
