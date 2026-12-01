@@ -1,0 +1,71 @@
+Description: publish the composition mode of the focused input context
+ fcitx5 does not show the mode Mozc is in (fcitx5-remote says "active" for Hiragana
+ and for Direct alike), so a program that wants to know whether typing `ka` gives か
+ cannot tell. The mode name is written to $XDG_RUNTIME_DIR/fcitx5-mozc-mode when it
+ changes and when an input context takes the focus.
+Author: local
+Forwarded: no
+---
+--- a/src/unix/fcitx5/mozc_engine.cc	2026-12-01 17:14:34.389963048 +0900
++++ b/src/unix/fcitx5/mozc_engine.cc	2026-12-01 17:14:34.405302410 +0900
+@@ -37,6 +37,9 @@
+ #include <fcitx/userinterfacemanager.h>
+ 
+ #include <cstddef>
++#include <cstdio>
++#include <cstdlib>
++#include <fstream>
+ #include <memory>
+ #include <string>
+ 
+@@ -105,6 +108,30 @@
+ };
+ const size_t kNumCompositionModes = FCITX_ARRAY_SIZE(kPropCompositionModes);
+ 
++namespace {
++
++// Publishes the composition mode of the focused input context for programs that cannot ask fcitx5, which does not
++// show Mozc's own mode (`fcitx5-remote` says "active" for Hiragana and for Direct alike): the name of the mode
++// (`mozc-mode-hiragana`, `mozc-mode-direct`, ...) in $XDG_RUNTIME_DIR/fcitx5-mozc-mode, replaced as a whole.
++void PublishCompositionMode(mozc::commands::CompositionMode mode) {
++  const char* runtime_dir = std::getenv("XDG_RUNTIME_DIR");
++  if (runtime_dir == nullptr || *runtime_dir == '\0') {
++    return;
++  }
++  const std::string path = std::string(runtime_dir) + "/fcitx5-mozc-mode";
++  const std::string temporary = path + ".tmp";
++  {
++    std::ofstream out(temporary, std::ios::trunc);
++    out << kPropCompositionModes[mode].name << "\n";
++    if (!out) {
++      return;
++    }
++  }
++  std::rename(temporary.c_str(), path.c_str());
++}
++
++}  // namespace
++
+ MozcModeSubAction::MozcModeSubAction(MozcEngine* engine,
+                                      mozc::commands::CompositionMode mode)
+     : engine_(engine), mode_(mode) {
+@@ -246,6 +273,7 @@
+   auto* ic = event.inputContext();
+   auto* mozc_state = mozcState(ic);
+   mozc_state->FocusIn();
++  PublishCompositionMode(mozc_state->GetCompositionMode());
+   ic->statusArea().addAction(StatusGroup::InputMethod, &toolAction_);
+ }
+ void MozcEngine::deactivate(const fcitx::InputMethodEntry& /*entry*/,
+@@ -304,6 +332,11 @@
+ }
+ 
+ void MozcEngine::compositionModeUpdated(InputContext* ic) {
++  if (ic->hasFocus()) {
++    if (auto* state = mozcState(ic)) {
++      PublishCompositionMode(state->GetCompositionMode());
++    }
++  }
+   for (const auto& modeAction : modeActions_) {
+     modeAction->update(ic);
+   }

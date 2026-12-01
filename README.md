@@ -11,7 +11,8 @@ small USB device that shows up to it as an ordinary keyboard and mouse.
 > the USB HID device (M5StickS3 firmware in `firmware/`): it has been run on a unit against a
 > Windows machine, on two monitors, with Japanese keyboard keys. On Linux/GNOME (Ubuntu 26.04, Wayland, four
 > monitors) capture, input (the RemoteDesktop portal or the USB device), the UI tree with the positions of Wayland
-> windows, the window list and, for fcitx5 with Mozc, whether the IME is off have all run on a real session. What
+> windows, the window list and, for fcitx5 with Mozc, whether the IME is on or off (off only, without a small Mozc
+> patch) have all run on a real session. What
 > has not run on a real Windows session is listed in the
 > [issues](https://github.com/small-gear-lab/hid-computer-use-mcp/issues).
 
@@ -28,7 +29,7 @@ small USB device that shows up to it as an ordinary keyboard and mouse.
 | `doctor` | A read-only check that the setup works, without sending any input: the monitors, what each input reaches, whether a monitor can really be grabbed (one is, and the picture is dropped), whether the USB device answers and its emergency stop is released, whether the stop file is engaged, whether the focused window is allowed, and whether the helpers on the target (IME, window list, UI tree) answer |
 | `list_windows` | The windows of the target machine: title, executable, class, position, which one has the focus, whether it is minimized or elevated (read on the target; Windows with the `sendinput` helper, or a `window_list_command`; on GNOME `a11y-atspi windows`) |
 | `ui_tree` | The UI tree of the focused application (or `app`) from the accessibility API: roles, names, states, actions and positions, with a `snapshot_id`; filter with `query` / `role` (needs an `accessibility_command`, see below) |
-| `ime_state` | Whether the focused window's IME is on, off or unknown (read on the target; Windows with the `sendinput` helper, or an `ime_command`; on Linux `scripts/linux-ime/fcitx5-ime-state.sh` for fcitx5 with Mozc, which knows `off`) |
+| `ime_state` | Whether the focused window's IME is on, off or unknown (read on the target; Windows with the `sendinput` helper, or an `ime_command`; on Linux `scripts/linux-ime/fcitx5-ime-state.sh` for fcitx5 with Mozc: `off` is known, and `on` with the Mozc patch next to it) |
 | `wait` | Wait up to 30 s for the screen to settle |
 
 Every action tool (`mouse_move`, `click`, `drag`, `scroll`, `type_text`, `key`) can also hand back
