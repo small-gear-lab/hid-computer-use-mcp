@@ -261,7 +261,12 @@ async fn shell_answer(pid: Option<u32>, title: &str) -> Shell {
         Locate::Absent => Shell::Absent,
         Locate::NoWindow(detail) => {
             eprintln!("a11y-atspi: window-locator did not place the window ({detail})");
-            Shell::Absent
+            // "ambiguous": the extension is there and this program's windows could not be told apart by title
+            if detail == "ambiguous" {
+                Shell::Ambiguous
+            } else {
+                Shell::Absent
+            }
         }
         Locate::Failed(why) => {
             eprintln!("a11y-atspi: window-locator: {why}");

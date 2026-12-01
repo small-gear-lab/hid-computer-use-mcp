@@ -106,6 +106,10 @@ pub enum Shell {
     NotAllowed,
     /// The extension is asking the person to allow this program (a dialog in the Shell).
     ConsentPending,
+    /// The extension is there and allowed it, but this program has several windows and none could be chosen
+    /// by the title (the extension matches a window by process and title, and the title AT-SPI gives may differ
+    /// from the compositor's: Chrome adds the profile name).
+    Ambiguous,
     /// The window's client area, as a desktop pixel, and the scale of the monitor it is on: what the
     /// window's own logical pixels (and everything in it) are multiplied by.
     Origin { point: Point, scale: f64 },
@@ -127,6 +131,8 @@ pub enum Unknown {
     ShellNotAllowed,
     /// The Shell extension is waiting for the person to answer its dialog.
     ShellConsentPending,
+    /// The Shell extension is running and allowed, but could not choose among this application's windows.
+    ShellAmbiguous,
     /// An X11 window on a scaled desktop whose units could not be told (the toolkit's pixels are neither the
     /// compositor's logical ones nor the X server's) or that is on no monitor.
     X11Units,
@@ -172,6 +178,12 @@ impl Origin {
                  program (a dialog in the Shell); once it is answered, read the tree again. Roles, names and states \
                  are real; meanwhile click by position in a screenshot",
             ),
+            Origin::Unknown(Unknown::ShellAmbiguous) => Some(
+                "positions unknown: the GNOME Shell extension window-locator is running and allows this program, but \
+                 this application has several windows and it could not tell which one this is: it matches a window by \
+                 its title, and the title AT-SPI gives differs from the compositor's (Chrome adds the profile name). \
+                 Roles, names and states are real; meanwhile click by position in a screenshot",
+            ),
             Origin::Unknown(Unknown::X11Units) => Some(
                 "positions unknown: this is an X11 window on a scaled desktop and the unit its elements are \
                  measured in could not be told from the window's size, so no element has bounds",
@@ -198,6 +210,7 @@ pub fn window_origin(facts: &WindowFacts, placement: &Placement) -> Origin {
     let without_x11 = match placement.shell {
         Shell::NotAllowed => Origin::Unknown(Unknown::ShellNotAllowed),
         Shell::ConsentPending => Origin::Unknown(Unknown::ShellConsentPending),
+        Shell::Ambiguous => Origin::Unknown(Unknown::ShellAmbiguous),
         _ => Origin::Unknown(Unknown::Wayland),
     };
     let Some(pid) = facts.pid else {
@@ -363,6 +376,21 @@ mod tests {
             window_origin(&facts(None, "mine"), &p),
             Origin::Unknown(Unknown::Wayland)
         );
+    }
+
+    #[test]
+    fn an_ambiguous_answer_is_not_a_missing_extension() {
+        // measured: Chrome's AT-SPI window name has the profile name added, so several Chrome windows were not told
+        // apart, and the note said the extension was not running while it was
+        let origin = window_origin(
+            &facts(Some(100), "mine"),
+            &placement(vec![], Shell::Ambiguous),
+        );
+        assert_eq!(origin, Origin::Unknown(Unknown::ShellAmbiguous));
+        let note = origin.note().unwrap();
+        assert!(note.contains("is running"), "{note}");
+        assert!(!note.contains("is not running"), "{note}");
+        assert!(note.contains("profile name"), "{note}");
     }
 
     #[test]
