@@ -22,11 +22,16 @@ struct Rig {
 }
 
 async fn rig_with(input: MockInput, tweak: impl FnOnce(ComputerUse) -> ComputerUse) -> Rig {
+    rig_over(Arc::new(MockCapture::new(sample_monitors())), input, tweak).await
+}
+
+async fn rig_over(
+    capture: Arc<dyn CaptureBackend>,
+    input: MockInput,
+    tweak: impl FnOnce(ComputerUse) -> ComputerUse,
+) -> Rig {
     let input = Arc::new(input);
-    let server = tweak(ComputerUse::new(
-        Arc::new(MockCapture::new(sample_monitors())),
-        input.clone(),
-    ));
+    let server = tweak(ComputerUse::new(capture, input.clone()));
     let (server_io, client_io) = tokio::io::duplex(1 << 20);
     let running = server.clone();
     tokio::spawn(async move {
@@ -1874,6 +1879,43 @@ fn check<'a>(report: &'a Value, name: &str) -> &'a Value {
         .iter()
         .find(|c| c["name"] == name)
         .unwrap_or_else(|| panic!("no check {name}: {report}"))
+}
+
+/// A capture backend that lists its monitors and refuses to grab one, as the Screenshot portal does when its
+/// permission was declined.
+struct RefusingCapture;
+
+impl CaptureBackend for RefusingCapture {
+    fn monitors(&self) -> computer_use_core::Result<Vec<computer_use_core::Monitor>> {
+        Ok(sample_monitors())
+    }
+    fn capture(&self, _: usize) -> computer_use_core::Result<computer_use_core::Capture> {
+        Err(computer_use_core::Error::Backend(
+            "the Screenshot portal refused (was the permission dialog declined?)".into(),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn doctor_fails_the_capture_check_when_the_monitors_list_but_a_grab_is_refused() {
+    let rig = rig_over(Arc::new(RefusingCapture), MockInput::reaching_all(), |s| s).await;
+    let report = report_of(&rig.call("doctor", json!({})).await);
+    assert_eq!(report["ok"], false, "{report}");
+    let capture = check(&report, "capture");
+    assert_eq!(capture["status"], "fail", "{capture}");
+    let detail = capture["detail"].as_str().unwrap();
+    assert!(detail.contains("2 monitor"), "{detail}");
+    assert!(detail.contains("grabbing monitor"), "{detail}");
+    assert!(detail.contains("refused"), "{detail}");
+}
+
+#[tokio::test]
+async fn doctor_says_it_grabbed_a_monitor_and_dropped_the_picture() {
+    let rig = rig().await;
+    let report = report_of(&rig.call("doctor", json!({})).await);
+    let detail = check(&report, "capture")["detail"].as_str().unwrap();
+    assert!(detail.contains("grabbed"), "{detail}");
+    assert!(detail.contains("dropped"), "{detail}");
 }
 
 #[tokio::test]

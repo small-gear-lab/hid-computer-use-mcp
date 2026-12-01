@@ -1,7 +1,9 @@
 //! The `doctor` tool: one read-only look at whether this setup works, so that a profile that does
 //! not behave can be told apart from a model that is confused. Nothing is typed, moved or clicked:
 //! each part is asked only what it can say about itself (a ping to the device, a window list, a
-//! one-node tree, the state of the stop file).
+//! one-node tree, the state of the stop file). The capture is the one thing that is really done:
+//! the smallest monitor is grabbed once and the picture is dropped, because a list of monitors says
+//! nothing about a screenshot permission that was declined.
 
 use std::sync::Arc;
 
@@ -26,7 +28,7 @@ impl ComputerUse {
                 Vec::new()
             }
             Ok(monitors) => {
-                checks.push(Check::ok("capture", describe_monitors(&monitors)));
+                checks.push(self.capture_check(&monitors));
                 monitors
             }
             Err(e) => {
@@ -132,6 +134,42 @@ fn one_node(backend: &dyn AccessibilityBackend) -> Result<(), String> {
         return Err("the helper answers but the tree is empty (no focused application?)".into());
     }
     Ok(())
+}
+
+impl ComputerUse {
+    /// The monitors are listed; whether a screenshot can be taken is another matter (a Screenshot-portal permission
+    /// that was declined, a helper that cannot grab). The smallest monitor, the cheapest to grab, is captured once and
+    /// the picture is dropped.
+    fn capture_check(&self, monitors: &[Monitor]) -> Check {
+        let listed = describe_monitors(monitors);
+        let Some(smallest) = monitors
+            .iter()
+            .min_by_key(|m| u64::from(m.rect.width) * u64::from(m.rect.height))
+        else {
+            return Check::fail("capture", "the capture backend reports no monitor");
+        };
+        let started = std::time::Instant::now();
+        match self.capture.capture(smallest.index) {
+            Ok(picture) => Check::ok(
+                "capture",
+                format!(
+                    "{listed}; monitor {} grabbed ({}x{}, {} KB) in {:.1} s, the picture is dropped",
+                    smallest.index,
+                    picture.size.width,
+                    picture.size.height,
+                    picture.png.len() / 1024,
+                    started.elapsed().as_secs_f64()
+                ),
+            ),
+            Err(e) => Check::fail(
+                "capture",
+                format!(
+                    "{listed}; but grabbing monitor {} failed: {e}",
+                    smallest.index
+                ),
+            ),
+        }
+    }
 }
 
 fn describe_monitors(monitors: &[Monitor]) -> String {
