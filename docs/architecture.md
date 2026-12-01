@@ -177,6 +177,18 @@ in [protocol.md](protocol.md), and it replays them as HID.
 - The device also has a small **settings menu** on its two buttons (screen rotation and backlight brightness, kept in its
   flash). Opening it engages the emergency stop, and leaving it keeps the device stopped.
 
+## Several clients
+
+A server that a client starts over stdio belongs to that client, and some of what it owns can be had by one process
+only (the USB device's serial port, the single-use restore token of `input-portal`). `--serve` runs the server once, and
+`--connect` is the relay a client starts instead: stdin and stdout to a Unix socket (a named pipe on Windows), one
+JSON-RPC message per line, as stdio already is (`mcp-server/src/shared.rs`). Every connection gets a **session**
+(`ComputerUse::session`): the backends and the safeguards are shared; the latest screenshot and the UI snapshot, which
+coordinates and `element_index` refer to, are the client's own. An action holds the **input gate** (`lease`) while it
+runs, so that a drag is not cut in two by another client's click; a `run_batch` holds it for all its steps, and the
+question to a person about a key does not hold it. The transport is a file system object only the user can open, not a
+network port: a localhost WebSocket or HTTP port is reachable from any page in the user's browser.
+
 ## Safeguards
 
 A model controlling a real machine needs limits. `SafeInput` wraps any `InputBackend` (so the

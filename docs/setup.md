@@ -558,3 +558,66 @@ was checked end to end (`scripts/gnome-input-check/hid_click_check.py`).
   window, no `list_windows`.
 
 Other Linux desktops are not covered (the helpers use GNOME's Mutter for the monitor layout).
+
+## 8. Several clients at once (`--serve` and `--connect`)
+
+An MCP server that a client starts is one process per client, and the USB device's serial port can be opened by one
+process only: a second client (a second Claude Code session, say) found it "busy". The portal helpers have the same
+shape (`input-portal`'s restore token is single-use). So the server can run **once** and be shared (issue #80):
+
+```sh
+# the one resident server: it owns the device and the helpers
+hid-computer-use-mcp --serve --config ~/.config/hid-computer-use-mcp/config.toml --profile gnome-via-hid
+
+# what every client starts instead of the server (it needs no configuration)
+claude mcp add --scope user hid-computer-use -- /path/to/hid-computer-use-mcp --connect
+```
+
+`--connect` is a relay: it copies what the client writes on stdin to the server and what the server answers to
+stdout, so a client sees an ordinary stdio MCP server and nothing in it changes. The server listens on a **Unix
+socket**, `$XDG_RUNTIME_DIR/hid-computer-use-mcp.sock` by default (`--endpoint` or `HID_COMPUTER_USE_ENDPOINT` to choose
+another one; under `$TMPDIR` where there is no `XDG_RUNTIME_DIR`, as on macOS), and on Windows on a **named pipe**,
+`\\.\pipe\hid-computer-use-mcp-<user>`. A Unix socket path can be about 100 bytes at most.
+
+What is shared and what is not:
+
+- **Shared**: the device, the helpers (so the permission dialogs and tokens are touched once), and the safeguards: the
+  stop file, the rate limits (they count across clients, because it is one device), the confirm and blocked keys,
+  `allow_windows`. A stop of the USB device reaches every client.
+- **Each client's own**: the latest screenshot (coordinates are pixels of it) and the latest `ui_tree` snapshot. A
+  client that has taken no screenshot cannot click by coordinates, whatever the others have done.
+- **One at a time**: two clients driving one pointer at once would be a conflict, so an action (`mouse_move`, `click`,
+  `drag`, `scroll`, `type_text`, `key`, `run_batch`) holds the input for as long as it runs, and a `run_batch` for all of
+  its steps. Another client's action waits for its turn, up to 30 seconds, and then fails with "another client is using
+  the input; try again". A person's confirmation of a key does not hold the input while they decide. Looking
+  (`screenshot`, `zoom`, `list_monitors`, `list_windows`, `ui_tree`, `ime_state`) is never held up.
+
+Who can use it: a client of the **same user** only. The socket file is mode 0600, a peer of another user is refused, and
+a path that is not a socket is never removed (a socket that nobody listens on, left by a server that was killed, is).
+The named pipe is created once (a second server, or a program that took the name first, makes creating it fail), rejects
+clients from other machines and is not given to other users by its default permissions. Whoever can connect can do what
+the server can do, which is what starting the server would let them do anyway.
+
+`--serve` stops on Ctrl-C or SIGTERM and removes the socket. To keep it running, a user service does it (an example;
+it has not been tried under systemd yet):
+
+```ini
+# ~/.config/systemd/user/hid-computer-use-mcp.service
+[Unit]
+Description=hid-computer-use-mcp, shared by several clients
+
+[Service]
+ExecStart=/path/to/hid-computer-use-mcp --serve --config %h/.config/hid-computer-use-mcp/config.toml --profile gnome-via-hid
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+Measured on the four-monitor GNOME machine with `scripts/gnome-input-check/shared_server_check.py`: two relays connected
+at once and took a screenshot of every monitor each, a third client's click without a screenshot was refused, and the
+second client kept working after the first had gone. Not done yet: the server is started by hand (a relay that starts it
+when none is running), the operation log does not say which client did what, `doctor` does not list the clients, and the
+Windows named pipe has been compiled and linted but not run on a Windows machine. With the USB device on a Windows
+machine and a client in WSL2, the relay is the Windows build (`hid-computer-use-mcp.exe --connect`), started through
+interop like the server is today.

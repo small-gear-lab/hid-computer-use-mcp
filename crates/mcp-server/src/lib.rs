@@ -34,6 +34,7 @@ pub mod ime;
 mod no_input;
 mod resize;
 pub mod safety;
+pub mod shared;
 pub mod window_list;
 
 pub use no_input::NoInput;
@@ -41,6 +42,9 @@ pub use no_input::NoInput;
 /// Long edge, in pixels, that returned screenshots are downscaled to. Measured on a
 /// 4K monitor: about 1 MB as lossless PNG and well under a second end to end.
 pub const DEFAULT_MAX_LONG_EDGE: u32 = 1568;
+
+/// How long an action waits for another client's action to end before it fails (see `ComputerUse::session`).
+pub const DEFAULT_LEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Clone)]
 pub struct ComputerUse {
@@ -65,6 +69,11 @@ pub struct ComputerUse {
     /// Where `list_windows` reads the windows from, when there is a way to.
     windows: Option<Arc<dyn window_list::WindowLister>>,
     next_snapshot_id: Arc<AtomicU64>,
+    /// Held for the whole of an action (a click, a drag, a batch, ...): with several clients on one server, one of
+    /// them at a time drives the input, so that a drag is not cut in two by another client's click.
+    input_gate: Arc<tokio::sync::Mutex<()>>,
+    /// How long a client waits for the gate before it is told that another client has the input.
+    lease_wait: std::time::Duration,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -393,6 +402,36 @@ impl ComputerUse {
             ui_snapshot: Arc::default(),
             windows: None,
             next_snapshot_id: Arc::new(AtomicU64::new(1)),
+            input_gate: Arc::default(),
+            lease_wait: DEFAULT_LEASE_WAIT,
+        }
+    }
+
+    /// A copy for one more client of a server that several clients share: the backends, the safeguards (rate limits,
+    /// the stop file, confirm and blocked keys) and the input gate are the same, and what a client has seen is its own
+    /// (its latest screenshot, which coordinates refer to, and its UI snapshot, which `element_index` refers to).
+    pub fn session(&self) -> Self {
+        let mut session = self.clone();
+        session.last_screenshot = Arc::default();
+        session.ui_snapshot = Arc::default();
+        session
+    }
+
+    /// How long an action waits for another client's action before it fails.
+    pub fn with_lease_wait(mut self, wait: std::time::Duration) -> Self {
+        self.lease_wait = wait;
+        self
+    }
+
+    /// The input, for the length of one action. With one client this never waits. With several, the others wait their
+    /// turn, and a client that waits longer than the lease wait is told so instead of being kept for ever.
+    pub(crate) async fn lease(&self) -> Result<tokio::sync::OwnedMutexGuard<()>, Error> {
+        match tokio::time::timeout(self.lease_wait, self.input_gate.clone().lock_owned()).await {
+            Ok(guard) => Ok(guard),
+            Err(_) => Err(Error::Backend(format!(
+                "another client is using the input (waited {} s); try again",
+                self.lease_wait.as_secs_f64()
+            ))),
         }
     }
 
@@ -838,6 +877,10 @@ impl ComputerUse {
     /// Move the mouse pointer to a position in the latest screenshot.
     #[tool]
     async fn mouse_move(&self, Parameters(p): Parameters<MoveParams>) -> CallToolResult {
+        let _lease = match self.lease().await {
+            Ok(lease) => lease,
+            Err(e) => return finish(Err(e)),
+        };
         let this = self.clone();
         finish(blocking(move || this.exec_mouse_move(p)).await)
     }
@@ -846,6 +889,10 @@ impl ComputerUse {
     /// current pointer position when no position is given.
     #[tool]
     async fn click(&self, Parameters(p): Parameters<ClickParams>) -> CallToolResult {
+        let _lease = match self.lease().await {
+            Ok(lease) => lease,
+            Err(e) => return finish(Err(e)),
+        };
         let this = self.clone();
         finish(blocking(move || this.exec_click(p)).await)
     }
@@ -853,6 +900,10 @@ impl ComputerUse {
     /// Press at one position of the latest screenshot, move, and release at another.
     #[tool]
     async fn drag(&self, Parameters(p): Parameters<DragParams>) -> CallToolResult {
+        let _lease = match self.lease().await {
+            Ok(lease) => lease,
+            Err(e) => return finish(Err(e)),
+        };
         let this = self.clone();
         finish(blocking(move || this.exec_drag(p)).await)
     }
@@ -860,6 +911,10 @@ impl ComputerUse {
     /// Scroll the mouse wheel, optionally after moving to a position in the latest screenshot.
     #[tool]
     async fn scroll(&self, Parameters(p): Parameters<ScrollParams>) -> CallToolResult {
+        let _lease = match self.lease().await {
+            Ok(lease) => lease,
+            Err(e) => return finish(Err(e)),
+        };
         let this = self.clone();
         finish(blocking(move || this.exec_scroll(p)).await)
     }
@@ -867,6 +922,10 @@ impl ComputerUse {
     /// Type text into whatever has keyboard focus.
     #[tool]
     async fn type_text(&self, Parameters(p): Parameters<TypeTextParams>) -> CallToolResult {
+        let _lease = match self.lease().await {
+            Ok(lease) => lease,
+            Err(e) => return finish(Err(e)),
+        };
         let this = self.clone();
         finish(blocking(move || this.exec_type_text(p)).await)
     }
@@ -918,6 +977,11 @@ impl ComputerUse {
                 return finish(Err(e));
             }
         }
+        // After the question: a person who is being asked does not hold the other clients up.
+        let _lease = match self.lease().await {
+            Ok(lease) => lease,
+            Err(e) => return finish(Err(e)),
+        };
         let this = self.clone();
         finish(blocking(move || this.press_key(&p.after, &combo)).await)
     }
