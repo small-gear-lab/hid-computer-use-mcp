@@ -70,20 +70,35 @@ fn button(b: MouseButton) -> Button {
     }
 }
 
+const STOPPED_DETAIL: &str = "the emergency stop is engaged on the device: every input is refused until it is released (KEY2)";
+
 impl HidInput {
-    /// Whether the device's emergency stop is engaged. A `ping` is answered during a stop, and the
-    /// `stop` event is sent only when the button is pressed, so a host that connects to a device that
-    /// is already stopped is not told. A relative move of zero is refused by the stop gate like any
-    /// movement and, when the gate is open, sends nothing to the target (the firmware's loop does not
-    /// run for 0, 0), so it tells the two apart without any effect.
+    /// Whether the device's emergency stop is engaged. A device that says it in `hello` (and in its
+    /// `stop` / `resume` events afterwards) is simply asked. Firmware that predates the field is not
+    /// told apart by a `ping`, which is answered during a stop, so a relative move of zero is sent:
+    /// the stop gate refuses it like any movement and, when the gate is open, it sends nothing to the
+    /// target (the firmware's loop does not run for 0, 0).
     fn stop_check(&self) -> Check {
+        if self
+            .client
+            .device_info()
+            .is_some_and(|i| i.stopped.is_some())
+        {
+            return if self.client.is_stopped() {
+                Check::fail("hid.stop", STOPPED_DETAIL)
+            } else {
+                Check::ok("hid.stop", "the emergency stop is not engaged")
+            };
+        }
         match self.client.call(Command::MouseMoveRel { dx: 0, dy: 0 }) {
             Ok(_) => Check::ok("hid.stop", "the emergency stop is not engaged"),
-            Err(e) if e.to_string().contains("emergency stop") => Check::fail(
+            Err(e) if e.to_string().contains("emergency stop") => {
+                Check::fail("hid.stop", STOPPED_DETAIL)
+            }
+            Err(e) => Check::warn(
                 "hid.stop",
-                "the emergency stop is engaged on the device: every input is refused until it is released (KEY2)",
+                format!("could not tell whether the emergency stop is engaged: {e}"),
             ),
-            Err(e) => Check::warn("hid.stop", format!("could not tell whether the emergency stop is engaged: {e}")),
         }
     }
 }

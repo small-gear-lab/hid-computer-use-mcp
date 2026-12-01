@@ -185,8 +185,36 @@ fn hello_reports_the_device_and_starts_from_nothing_pressed() {
         reply["features"],
         serde_json::json!(["mouse_abs", "mouse_rel", "keyboard"])
     );
+    assert_eq!(reply["stopped"], false);
     assert_eq!(hid.0, vec![Act::ReleaseAll]);
     assert!(d.is_ready());
+}
+
+#[test]
+fn hello_says_whether_the_emergency_stop_is_engaged() {
+    // The stop event is sent once, when the button is pressed. A host that connects later has to be
+    // able to ask, and `hello` is the one command that is answered during a stop and starts a session.
+    let mut d = device();
+    let mut hid = Rec::default();
+    hello(&mut d, &mut hid);
+    let mut out = Reply::new();
+    d.press_stop(&mut hid, &mut out);
+    let reply = send(
+        &mut d,
+        &mut hid,
+        r#"{"id":2,"cmd":"hello","protocol":1}"#,
+        0,
+    );
+    assert_eq!(reply["ok"], true, "hello is answered during a stop");
+    assert_eq!(reply["stopped"], true);
+    d.release_stop(&mut out);
+    let reply = send(
+        &mut d,
+        &mut hid,
+        r#"{"id":3,"cmd":"hello","protocol":1}"#,
+        0,
+    );
+    assert_eq!(reply["stopped"], false);
 }
 
 #[test]

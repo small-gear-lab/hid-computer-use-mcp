@@ -506,9 +506,30 @@ fn checks_fail_for_an_unplugged_device_and_for_a_hid_space_that_matches_no_monit
 }
 
 #[test]
-fn checks_see_an_emergency_stop_that_was_engaged_before_the_host_connected() {
-    // The device sends its `stop` event when the button is pressed; a host that connects later is
-    // not told, and a ping is answered during a stop. The zero-length move is what tells.
+fn hello_tells_the_host_about_an_emergency_stop_that_was_engaged_before_it_connected() {
+    let device = SimulatedDevice::new();
+    device.press_stop();
+    let client = client(&device);
+    client.call(Command::Ping).unwrap();
+    assert!(client.is_stopped(), "learned from hello, not from an event");
+    assert_eq!(client.device_info().unwrap().stopped, Some(true));
+    // so a gated command is refused here, without being sent
+    let refused = client
+        .call(Command::MouseClick {
+            button: Button::Left,
+            count: 1,
+        })
+        .unwrap_err();
+    assert!(refused.to_string().contains("emergency stop"), "{refused}");
+    assert!(!device.commands().iter().any(|c| c == "mouse_click"));
+    // released: the resume event clears it
+    device.release_stop();
+    client.call(Command::Ping).unwrap();
+    assert!(!client.is_stopped());
+}
+
+#[test]
+fn checks_see_an_emergency_stop_from_hello_and_send_no_probe() {
     let device = SimulatedDevice::new();
     device.press_stop();
     let backend = input(&device, HidSpace::Primary);
@@ -521,8 +542,7 @@ fn checks_see_an_emergency_stop_that_was_engaged_before_the_host_connected() {
         "{}",
         by_name("hid.stop").detail
     );
-    // the stop's own release of everything is the only thing the device did; the check added nothing
-    assert_eq!(device.actions(), vec![Action::ReleaseAll]);
+    assert_eq!(device.commands(), ["hello", "ping"], "asked, not probed");
 
     device.release_stop();
     let checks = backend.checks();
@@ -530,9 +550,57 @@ fn checks_see_an_emergency_stop_that_was_engaged_before_the_host_connected() {
         checks.iter().find(|c| c.name == "hid.stop").unwrap().status,
         computer_use_core::Health::Ok
     );
+    // and one pressed while the host is connected arrives as an event
+    device.press_stop();
+    let checks = backend.checks();
+    assert_eq!(
+        checks.iter().find(|c| c.name == "hid.stop").unwrap().status,
+        computer_use_core::Health::Fail
+    );
+    assert!(
+        !device.commands().iter().any(|c| c == "mouse_move_rel"),
+        "no probe was sent"
+    );
+    assert_eq!(
+        device.actions(),
+        vec![Action::ReleaseAll, Action::ReleaseAll]
+    );
+}
+
+#[test]
+fn firmware_that_predates_the_field_is_asked_with_the_zero_length_move() {
+    let device = SimulatedDevice::new().without_stopped_in_hello();
+    device.press_stop();
+    let backend = input(&device, HidSpace::Primary);
+    let checks = backend.checks();
+    let by_name = |name: &str| checks.iter().find(|c| c.name == name).unwrap().clone();
+    // hello did not say, so a ping cannot tell and the probe is what finds the stop
+    assert_eq!(by_name("hid.stop").status, computer_use_core::Health::Fail);
+    assert!(device.commands().iter().any(|c| c == "mouse_move_rel"));
     assert_eq!(
         device.actions(),
         vec![Action::ReleaseAll],
-        "still nothing sent to the target"
+        "the probe moved nothing"
     );
+
+    device.release_stop();
+    assert_eq!(
+        backend
+            .checks()
+            .iter()
+            .find(|c| c.name == "hid.stop")
+            .unwrap()
+            .status,
+        computer_use_core::Health::Ok
+    );
+    assert_eq!(device.actions(), vec![Action::ReleaseAll]);
+}
+
+#[test]
+fn a_device_that_does_not_say_leaves_the_field_unknown_not_false() {
+    let device = SimulatedDevice::new().without_stopped_in_hello();
+    let client = client(&device);
+    client.call(Command::Ping).unwrap();
+    assert_eq!(client.device_info().unwrap().stopped, None);
+    assert!(!client.is_stopped());
 }

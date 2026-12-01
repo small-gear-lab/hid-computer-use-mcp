@@ -117,6 +117,10 @@ pub struct DeviceInfo {
     pub device: String,
     #[serde(default)]
     pub features: Vec<String>,
+    /// Whether the emergency stop was engaged when the device answered. `None` when it did not
+    /// say (firmware that predates the field): the host then cannot tell until a command is refused.
+    #[serde(default)]
+    pub stopped: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

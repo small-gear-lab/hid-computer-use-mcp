@@ -36,6 +36,10 @@ struct State {
     can_connect: bool,
     connections: u32,
     hello_count: u32,
+    /// Whether `hello` carries the `stopped` field (false imitates firmware that predates it).
+    says_stopped: bool,
+    /// The names of the commands the device was sent, in order (a rejected one included).
+    commands: Vec<String>,
 }
 
 /// Shared control of the simulated device; clone it freely.
@@ -69,6 +73,8 @@ impl SimulatedDevice {
                 can_connect: true,
                 connections: 0,
                 hello_count: 0,
+                says_stopped: true,
+                commands: Vec::new(),
             })),
         }
     }
@@ -134,6 +140,17 @@ impl SimulatedDevice {
         self.state.lock().unwrap().can_connect = plugged;
     }
 
+    /// A device whose `hello` has no `stopped` field, like firmware that predates it.
+    pub fn without_stopped_in_hello(self) -> Self {
+        self.state.lock().unwrap().says_stopped = false;
+        self
+    }
+
+    /// The names of the commands received so far, in order.
+    pub fn commands(&self) -> Vec<String> {
+        self.state.lock().unwrap().commands.clone()
+    }
+
     pub fn hello_count(&self) -> u32 {
         self.state.lock().unwrap().hello_count
     }
@@ -172,6 +189,7 @@ impl State {
             return Response::error(0, "bad_json", "needs id and cmd");
         };
         let id = id as u32;
+        self.commands.push(cmd.to_string());
         const KNOWN: &[&str] = &[
             "hello",
             "ping",
@@ -208,6 +226,9 @@ impl State {
                 r.fields.insert("protocol".into(), json!(self.protocol));
                 r.fields.insert("firmware".into(), json!("sim"));
                 r.fields.insert("device".into(), json!("simulator"));
+                if self.says_stopped {
+                    r.fields.insert("stopped".into(), json!(self.stopped));
+                }
                 r.fields.insert(
                     "features".into(),
                     json!(["mouse_abs", "mouse_rel", "keyboard"]),
