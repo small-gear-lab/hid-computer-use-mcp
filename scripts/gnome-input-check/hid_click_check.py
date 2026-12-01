@@ -2,15 +2,18 @@
 """Checks the whole chain on a GNOME desktop: ui_tree -> click by element_index -> desktop pixels -> the USB HID
 device -> the click that the test window receives (the Linux counterpart of #39).
 
-usage: hid_click_check.py SERVER CONFIG PROFILE LOGDIR [--scale-note TEXT]
+usage: hid_click_check.py SERVER CONFIG PROFILE LOGDIR [STOP_FILE]
 
 SERVER   the hid-computer-use-mcp binary
 CONFIG   a config file whose PROFILE has input backend `hid_serial`, a capture that can list the monitors, and
          `accessibility_command` naming a11y-atspi (allowed to ask the Shell extension: see docs/setup.md)
 LOGDIR   where the test window writes its log
+STOP_FILE  the `stop_file` of the profile: when given, one more case creates it before the click and the click must
+         be refused, with nothing arriving at the test window (removed again afterwards)
 
 For each kind of window (X11 through XWayland or Wayland; full screen or an ordinary window) it opens the test
-window (probe_window.py) on the primary monitor (the one `hid_space = "primary"` reaches), reads the UI tree
+window (probe_window.py) on the primary monitor (or the one named in HID_CHECK_MONITOR, e.g. `eDP-1`; a monitor the
+profile's `hid_space` cannot reach must be refused, which this reports as a problem), reads the UI tree
 through the server's `ui_tree`, clicks the label by `element_index` + `snapshot_id`, and compares where the
 window itself says the click arrived with the middle of the window. A window the helper cannot place must make
 `click` refuse, not click somewhere else.
@@ -26,6 +29,7 @@ import sys
 import time
 
 SERVER, CONFIG, PROFILE, LOGDIR = sys.argv[1:5]
+STOP_FILE = sys.argv[5] if len(sys.argv) > 5 else None
 PROBE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "probe_window.py")
 LOG = os.path.join(LOGDIR, "hid-click-check.log")
 
@@ -95,7 +99,7 @@ def wait_for(pred, timeout, since=0):
     return None
 
 
-def run_case(name, env, monitor, mcp, expect_click):
+def run_case(name, env, monitor, mcp, expect_click, stop=False):
     say(f"\n== {name}")
     if os.path.exists(LOG):
         os.remove(LOG)
@@ -117,6 +121,8 @@ def run_case(name, env, monitor, mcp, expect_click):
             return f"{name}: no label in the tree: {text[:200]}"
         say(f"   window content {ww}x{wh}; label {label['index']} bounds {label.get('bounds')}")
         mark = len(events())
+        if stop:
+            open(STOP_FILE, "w").close()
         started = time.time()
         error, answer = mcp.call("click", element_index=label["index"], snapshot_id=tree["snapshot_id"])
         say(f"   click took {time.time() - started:.2f} s; {'refused' if error else 'sent'}: {answer[:200]}")
@@ -134,6 +140,8 @@ def run_case(name, env, monitor, mcp, expect_click):
         say(f"   the window saw the press at ({press['x']}, {press['y']}); the middle of its content is ({ww/2}, {wh/2}); off by ({dx:+.1f}, {dy:+.1f})")
         return f"{name}: " + ("OK" if max(abs(dx), abs(dy)) <= 3 else f"WRONG by ({dx:+.1f}, {dy:+.1f}) px")
     finally:
+        if stop and os.path.exists(STOP_FILE):
+            os.remove(STOP_FILE)
         window.terminate()
         try:
             window.wait(timeout=5)
@@ -147,9 +155,10 @@ def main():
     if error:
         raise SystemExit(f"list_monitors: {text}")
     monitors = json.loads(text)
-    primary = next(m for m in monitors if m.get("primary"))
+    wanted = os.environ.get("HID_CHECK_MONITOR")
+    primary = next(m for m in monitors if (m["name"] == wanted if wanted else m.get("primary")))
     rect = primary["rect"]
-    say(f"test windows on the primary monitor {primary.get('name')} ({rect})")
+    say(f"test windows on the {'monitor' if wanted else 'primary monitor'} {primary.get('name')} ({rect}, scale {primary.get('scale_factor')})")
     at = f"@{rect['x']},{rect['y']}"
     name = primary.get("name")
     results = []
@@ -165,6 +174,9 @@ def main():
             say("\nstopping at the first case that is not OK, so that no more clicks are sent")
             break
         time.sleep(1.0)
+    if STOP_FILE and all(": OK" in r for r in results):
+        results.append(run_case("x11 ordinary window, stop file present", {"GDK_BACKEND": "x11", "PROBE_WINDOWED": "800x500"},
+                                at, mcp, False, stop=True))
     mcp.close()
     say("\n== summary")
     for r in results:
