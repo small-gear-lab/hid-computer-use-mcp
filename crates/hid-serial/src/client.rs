@@ -164,6 +164,7 @@ impl HidClient {
                 firmware: String::new(),
                 device: String::new(),
                 features: Vec::new(),
+                stopped: None,
             },
         };
         let response = connection.exchange(
@@ -180,6 +181,9 @@ impl HidClient {
                 info.protocol
             )));
         }
+        // The device keeps its emergency stop across sessions and sends the event only when the button
+        // is pressed, so a stop that was engaged before this connection is learned here.
+        connection.stopped = info.stopped.unwrap_or(false);
         connection.info = info;
         Ok(connection)
     }
@@ -199,6 +203,18 @@ impl HidClient {
             }
             Err(Failure::Command(e)) => Err(e),
         }
+    }
+
+    /// Whether the device's emergency stop is engaged, as far as the host knows: from the `hello`
+    /// answer and from the `stop` / `resume` events, which are read at the start of every exchange,
+    /// so ask after a call (a `ping` is enough). Meaningful only when the device says it in `hello`
+    /// (`DeviceInfo::stopped` is not `None`); firmware that predates the field reads as not stopped.
+    pub fn is_stopped(&self) -> bool {
+        self.connection
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|c| c.stopped)
     }
 
     /// What the device said about itself, once connected.

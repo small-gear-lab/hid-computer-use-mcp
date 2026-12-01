@@ -1,4 +1,4 @@
-{"send": {"id": 1, "cmd": "hello", "protocol": 1}, "expect": {"id": 1, "ok": true, "protocol": 1}}
+{"send": {"id": 1, "cmd": "hello", "protocol": 1}, "expect": {"id": 1, "ok": true, "protocol": 1, "stopped": false}}
 {"send": {"id": 2, "cmd": "ping"}, "expect": {"id": 2, "ok": true}}
 {"send": {"id": 3, "cmd": "mouse_move", "x": 16384, "y": 16384}, "expect": {"id": 3, "ok": true}}
 {"send": {"id": 4, "cmd": "mouse_move", "x": 32768, "y": 0}, "expect": {"id": 4, "ok": false, "error": {"code": "bad_args"}}}

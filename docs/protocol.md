@@ -55,7 +55,7 @@ The keyboard's report descriptor declares usages up to 0x91 (`KEYBOARD_MAX_USAGE
 
 ```json
 {"id": 1, "cmd": "hello", "protocol": 1}
-{"id": 1, "ok": true, "protocol": 1, "firmware": "0.1.0", "device": "m5stick-s3", "features": ["mouse_abs", "mouse_rel", "keyboard"]}
+{"id": 1, "ok": true, "protocol": 1, "firmware": "0.1.0", "device": "m5stick-s3", "features": ["mouse_abs", "mouse_rel", "keyboard"], "stopped": false}
 ```
 
 The host sends the protocol version it speaks. If the device speaks a different version it
@@ -63,6 +63,10 @@ answers `unsupported_protocol` (with its own `protocol` in the response) and the
 up. Version 1 is the first version; any incompatible change increments it. New optional
 fields and new commands do not need a new version: the device answers `unknown_cmd` to a
 command it lacks.
+
+`stopped` says whether the emergency stop is engaged right now (see Events). It is an optional field of
+the answer: a host that does not know it ignores it, and a device that predates it leaves it out, which
+a host reads as "not said", not as "not stopped".
 
 `features` lists what the device can do. Version 1 defines `mouse_abs`, `mouse_rel` (the relative mouse behind `mouse_move_rel`) and `keyboard`.
 
@@ -98,12 +102,14 @@ Events have no `id`:
 
 The host refuses to send input while stopped, and unknown events are ignored.
 
-The `stop` event is sent once, when the button is pressed, and `ping` is answered during a stop, so a
-host that connects to a device that is **already stopped** is not told: it finds out when a command is
-refused with `stopped`. The host's `doctor` tool asks without any effect by sending a `mouse_move_rel`
-of `0, 0`: the stop gate refuses it like any movement, and when the gate is open it sends no report
-(the firmware's loop does not run for nothing to move). A `stopped` field in the `hello` answer would
-make this unnecessary; it is not part of the protocol yet.
+The `stop` event is sent once, when the button is pressed, and the device keeps the emergency stop
+across sessions. A host that connects to a device that is **already stopped** learns it from the `stopped`
+field of the `hello` answer; the `stop` and `resume` events keep it current after that. `ping` is answered
+during a stop, so it cannot tell.
+
+Firmware that predates the `stopped` field cannot be asked. The host's `doctor` tool then sends a
+`mouse_move_rel` of `0, 0`: the stop gate refuses it like any movement, and when the gate is open it sends
+no report (the firmware's loop does not run for nothing to move).
 
 ## Safety behaviour
 

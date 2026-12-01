@@ -145,8 +145,8 @@ impl Device {
                 out.clear();
                 let _ = write!(
                     out,
-                    r#"{{"id":{id},"ok":true,"protocol":{PROTOCOL_VERSION},"firmware":"{}","device":"{}","features":["mouse_abs","mouse_rel","keyboard"]}}"#,
-                    self.firmware, self.device
+                    r#"{{"id":{id},"ok":true,"protocol":{PROTOCOL_VERSION},"firmware":"{}","device":"{}","features":["mouse_abs","mouse_rel","keyboard"],"stopped":{}}}"#,
+                    self.firmware, self.device, self.stopped
                 );
                 return;
             }
