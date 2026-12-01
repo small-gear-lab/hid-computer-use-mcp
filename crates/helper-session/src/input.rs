@@ -68,6 +68,10 @@ impl InputBackend for SessionInput {
         cached.clone().unwrap_or_else(unknown)
     }
 
+    fn unavailable(&self) -> Option<String> {
+        self.client.start_error()
+    }
+
     fn mouse_move(&self, to: Point) -> Result<()> {
         self.send(Request::Move { x: to.x, y: to.y })
     }

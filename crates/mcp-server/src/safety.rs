@@ -361,6 +361,11 @@ impl InputBackend for SafeInput {
         self.inner.capabilities()
     }
 
+    /// What the wrapped backend says: the guard adds no reason of its own to "cannot be used at all".
+    fn unavailable(&self) -> Option<String> {
+        self.inner.unavailable()
+    }
+
     /// The backend's own checks, then the safeguards that can refuse everything right now.
     fn checks(&self) -> Vec<Check> {
         let mut checks = self.inner.checks();

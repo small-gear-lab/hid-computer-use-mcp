@@ -1881,6 +1881,33 @@ fn check<'a>(report: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no check {name}: {report}"))
 }
 
+#[tokio::test]
+async fn a_click_says_why_the_input_backend_cannot_be_used_not_that_a_monitor_is_out_of_reach() {
+    let why = "the session was not approved: Portal request was cancelled";
+    let rig = rig_with(MockInput::reaching_all().unavailable(why), |s| s).await;
+    rig.call("screenshot", json!({"monitor": 0})).await;
+    let result = rig.call("click", json!({"x": 5, "y": 5})).await;
+    assert!(is_error(&result));
+    let text = message(&result);
+    assert!(text.contains("was not approved"), "{text}");
+    assert!(!text.contains("cannot reach monitor"), "{text}");
+    assert!(rig.input.events().is_empty(), "nothing is sent");
+}
+
+#[tokio::test]
+async fn doctor_fails_the_input_check_with_the_reason_an_input_backend_cannot_be_used() {
+    let why = "the session was not approved: Portal request was cancelled";
+    let rig = rig_with(MockInput::reaching_all().unavailable(why), |s| s).await;
+    let report = report_of(&rig.call("doctor", json!({})).await);
+    assert_eq!(report["ok"], false, "{report}");
+    let input = check(&report, "input");
+    assert_eq!(input["status"], "fail", "{input}");
+    assert!(input["detail"]
+        .as_str()
+        .unwrap()
+        .contains("was not approved"));
+}
+
 /// A capture backend that lists its monitors and refuses to grab one, as the Screenshot portal does when its
 /// permission was declined.
 struct RefusingCapture;

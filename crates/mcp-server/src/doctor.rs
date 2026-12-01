@@ -194,6 +194,11 @@ fn describe_monitors(monitors: &[Monitor]) -> String {
 fn input_checks(name: &str, input: &Arc<dyn InputBackend>, monitors: &[Monitor]) -> Vec<Check> {
     let caps = input.capabilities();
     let mut checks = Vec::new();
+    // The capabilities call has started the backend if it needed starting: say why it cannot be used.
+    if let Some(why) = input.unavailable() {
+        checks.push(Check::fail(name, why));
+        return checks;
+    }
     // A backend that reaches no monitor at all is the look-only one, which says so itself.
     let reaches_nothing = matches!(&caps.monitors, MonitorReach::Only(list) if list.is_empty());
     if !reaches_nothing {

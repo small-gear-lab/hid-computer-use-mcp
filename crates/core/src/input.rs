@@ -106,6 +106,14 @@ impl Capabilities {
 pub trait InputBackend: Send + Sync {
     fn capabilities(&self) -> Capabilities;
 
+    /// Why this backend cannot be used at all right now, when it can say: a helper that could not start, a
+    /// permission that was declined. `None` when it is usable or has nothing to say. The server gives this as
+    /// the reason instead of "cannot reach monitor" (what a backend that reaches nothing makes of every click),
+    /// and `doctor` shows it.
+    fn unavailable(&self) -> Option<String> {
+        None
+    }
+
     fn mouse_move(&self, to: Point) -> Result<()>;
     /// Click at the current pointer position.
     fn mouse_click(&self, button: MouseButton, count: u8) -> Result<()>;

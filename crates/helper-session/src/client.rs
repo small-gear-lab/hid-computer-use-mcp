@@ -148,7 +148,13 @@ struct Live {
 struct State {
     live: Option<Live>,
     next_id: u64,
+    /// When the last `hello` was refused, and with what.
+    start_failure: Option<(std::time::Instant, String)>,
 }
+
+/// How long a helper whose `hello` was refused (a permission dialog that was declined, say) is left alone before it
+/// is started again: a model that keeps trying would otherwise open the dialog at every call.
+pub const START_RETRY_AFTER: Duration = Duration::from_secs(30);
 
 pub struct Client {
     launcher: Box<dyn Launcher>,
@@ -167,6 +173,7 @@ impl Client {
             state: Mutex::new(State {
                 live: None,
                 next_id: 1,
+                start_failure: None,
             }),
             timeout: Duration::from_secs(10),
             start_timeout: Duration::from_secs(120),
@@ -192,6 +199,16 @@ impl Client {
         self.exchange(&mut state, request, timeout)
     }
 
+    /// Why the helper could not start, while that is recent: what it refused `hello` with.
+    pub fn start_error(&self) -> Option<String> {
+        let state = self.state.lock().unwrap();
+        state
+            .start_failure
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < START_RETRY_AFTER)
+            .map(|(_, why)| why.clone())
+    }
+
     /// What the helper said about itself when it started (starting it if needed).
     pub fn capabilities(&self) -> Result<Option<Capabilities>> {
         let mut state = self.state.lock().unwrap();
@@ -203,6 +220,16 @@ impl Client {
         if state.live.is_some() {
             return Ok(());
         }
+        if let Some((at, why)) = &state.start_failure {
+            let waited = at.elapsed();
+            if waited < START_RETRY_AFTER {
+                return Err(Error::Backend(format!(
+                    "{why} (the helper is not started again for another {} s)",
+                    (START_RETRY_AFTER - waited).as_secs() + 1
+                )));
+            }
+            state.start_failure = None;
+        }
         let connection = self.launcher.launch()?;
         state.live = Some(Live {
             connection,
@@ -212,7 +239,18 @@ impl Client {
         let hello = Request::Hello {
             protocol: PROTOCOL_VERSION,
         };
-        let frame = self.exchange(state, hello, timeout)?;
+        let frame = match self.exchange(state, hello, timeout) {
+            Ok(frame) => frame,
+            Err(e) => {
+                // A helper that is still there answered `hello` with a refusal (a permission that was declined):
+                // it is not usable, and nothing may be sent to it before it has said hello. Drop it and remember
+                // why. (When the helper died or did not answer, `exchange` has dropped it already.)
+                if state.live.take().is_some() {
+                    state.start_failure = Some((std::time::Instant::now(), e.to_string()));
+                }
+                return Err(e);
+            }
+        };
         let reply = frame.response;
         if reply.protocol != Some(PROTOCOL_VERSION) {
             state.live = None;
