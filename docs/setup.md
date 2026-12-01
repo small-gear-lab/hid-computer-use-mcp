@@ -413,6 +413,26 @@ What it does and does not do:
   not the gap. Ways round it: keep one monitor at 100 % and as wide as the others, or use the USB device with
   `hid_space = "logical_desktop"`, which reached the whole of every monitor at 125 % and 150 % mixed.
 
+### The IME state on Linux (`ime_state`, fcitx5 with Mozc)
+
+`scripts/linux-ime/fcitx5-ime-state.sh` is the `ime_command` for a desktop whose input method is fcitx5 with Mozc
+(checked on Ubuntu 26.04 / GNOME 50 with fcitx5 5.1 and the Wayland IM frontend). It answers what is known and says
+`unknown` for the rest, because **fcitx5 does not show Mozc's own mode**. Measured with the USB device and a window
+with a text field, typing `ka`:
+
+| after | `fcitx5-remote` | `ka` came out as |
+|---|---|---|
+| IME off | 1 | `ka` |
+| 半角/全角 | 2 | `か` |
+| 英数 (`eisu`) | **2** | **`ka`** (direct input) |
+| ひらがな (`katakanahiragana`) | 2 | `か` |
+
+So **1 is "off"** (the script prints `{"open":false}`) and **2 is "on or direct input"** (the script prints `null`: the
+tool then tells the model to type a letter and look at the result). Nothing else is readable: `fcitx5-remote` has no
+more, the controller's `CurrentInputMethodInfo` has a fixed label, `DebugInfo` is the same in every mode, and no panel
+(kimpanel) is in use with the Wayland IM, so no mode is sent to one. The 半角/全角 key is the fcitx5 trigger key here, and
+the Eisu and Hiragana keys are Mozc's. Plain IBus with Mozc is not covered (#31).
+
 ### Using the USB device on this GNOME desktop itself
 
 The device is a serial port and a keyboard and mouse at once, so it can be plugged into the machine that runs the

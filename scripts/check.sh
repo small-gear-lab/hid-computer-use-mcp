@@ -26,6 +26,10 @@ else
   printf '\n==> skipped the extension policy tests (gjs not found)\n' >&2
 fi
 
+# The Linux IME helper is a shell script; its test uses a stand-in fcitx5-remote
+step "sh: scripts/linux-ime/fcitx5-ime-state.sh"
+sh scripts/linux-ime/test-fcitx5-ime-state.sh
+
 # Native Windows run, through PowerShell (pwsh 7 if present, else Windows PowerShell).
 # The repo must be reachable as a drive letter (WSL's \\wsl.localhost share mapped to Z:),
 # because cargo.exe does not work with a UNC working directory.
