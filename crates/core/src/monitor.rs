@@ -101,6 +101,59 @@ pub fn desktop_to_logical(monitors: &[Monitor], p: Point) -> Option<Point> {
     })
 }
 
+/// A window's client rectangle as the compositor says it, in logical pixels, turned into the desktop pixel of
+/// its top-left corner and the scale of the monitor it is on (which the window's own logical pixels, and
+/// everything inside it, are multiplied by to get desktop pixels).
+///
+/// The monitor is the one that holds the **middle** of the rectangle, so a window pushed partly off its monitor
+/// still belongs to one. A monitor sits at its logical position times the largest scale (`display::layout`), and
+/// a point `d` logical pixels into it is `d` times the monitor's own scale pixels into its rectangle.
+/// `None` when the middle is on no monitor.
+pub fn logical_origin_to_desktop(
+    monitors: &[Monitor],
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Option<(Point, f64)> {
+    logical_origin_to_desktop_f(
+        monitors,
+        f64::from(x),
+        f64::from(y),
+        f64::from(width),
+        f64::from(height),
+    )
+}
+
+/// [`logical_origin_to_desktop`] for a rectangle that is not on whole logical pixels (an X window's position
+/// divided by the X server's scale).
+pub fn logical_origin_to_desktop_f(
+    monitors: &[Monitor],
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Option<(Point, f64)> {
+    let factor = largest_scale(monitors);
+    let cx = x + width.max(0.0) / 2.0;
+    let cy = y + height.max(0.0) / 2.0;
+    monitors.iter().find_map(|m| {
+        let scale = own_scale(m);
+        let (x0, y0, w, h) = logical_rect(m, factor);
+        if cx >= x0 && cx < x0 + w && cy >= y0 && cy < y0 + h {
+            Some((
+                Point {
+                    x: (f64::from(m.rect.x) + (x - x0) * scale).round() as i32,
+                    y: (f64::from(m.rect.y) + (y - y0) * scale).round() as i32,
+                },
+                scale,
+            ))
+        } else {
+            None
+        }
+    })
+}
+
 /// The smallest rectangle containing every monitor.
 pub fn bounding_rect(monitors: &[Monitor]) -> Option<Rect> {
     let first = monitors.first()?;

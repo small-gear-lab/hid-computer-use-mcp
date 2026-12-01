@@ -100,6 +100,21 @@ def wait_for(pred, timeout, since=0):
     return None
 
 
+def x11_geometry():
+    """What the X server says about the test window (X11 cases only), for finding out why a position is off."""
+    try:
+        tree = subprocess.run(["xwininfo", "-root", "-tree"], capture_output=True, text=True, timeout=5).stdout
+    except Exception:
+        return
+    for line in tree.splitlines():
+        if "probe window" in line:
+            say("   x11: " + " ".join(line.split()))
+            win = line.split()[0]
+            props = subprocess.run(["xprop", "-id", win, "_GTK_FRAME_EXTENTS", "_NET_FRAME_EXTENTS"],
+                                   capture_output=True, text=True, timeout=5).stdout
+            say("        " + props.strip().replace("\n", "; "))
+
+
 def run_case(name, env, monitor, mcp, expect_click, stop=False):
     say(f"\n== {name}")
     if os.path.exists(LOG):
@@ -121,6 +136,8 @@ def run_case(name, env, monitor, mcp, expect_click, stop=False):
         if label is None:
             return f"{name}: no label in the tree: {text[:200]}"
         say(f"   window content {ww}x{wh}; label {label['index']} bounds {label.get('bounds')}")
+        if env.get("GDK_BACKEND") == "x11":
+            x11_geometry()
         mark = len(events())
         if stop:
             open(STOP_FILE, "w").close()

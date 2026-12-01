@@ -131,48 +131,7 @@ pub fn picture_rect(monitor: &Monitor, factor: f64, origin: Point) -> Rect {
     }
 }
 
-/// A window's client rectangle as the compositor says it, in logical pixels, turned into the desktop pixel of
-/// its top-left corner and the scale of the monitor it is on (which the window's own logical pixels, and
-/// everything inside it, are multiplied by to get desktop pixels).
-///
-/// The monitor is the one that holds the **middle** of the rectangle, so a window pushed partly off its monitor
-/// still belongs to one. A monitor sits at its logical position times the largest scale (`display::layout`), and
-/// a point `d` logical pixels into it is `d` times the monitor's own scale pixels into its rectangle.
-/// `None` when the middle is on no monitor.
-pub fn logical_origin_to_desktop(
-    monitors: &[Monitor],
-    x: i32,
-    y: i32,
-    width: i32,
-    height: i32,
-) -> Option<(Point, f64)> {
-    let factor = picture_scale(monitors);
-    let cx = f64::from(x) + f64::from(width.max(0)) / 2.0;
-    let cy = f64::from(y) + f64::from(height.max(0)) / 2.0;
-    monitors.iter().find_map(|m| {
-        let scale = if m.scale_factor > 0.0 {
-            m.scale_factor
-        } else {
-            1.0
-        };
-        let (x0, y0) = (f64::from(m.rect.x) / factor, f64::from(m.rect.y) / factor);
-        let (w, h) = (
-            f64::from(m.rect.width) / scale,
-            f64::from(m.rect.height) / scale,
-        );
-        if cx >= x0 && cx < x0 + w && cy >= y0 && cy < y0 + h {
-            Some((
-                Point {
-                    x: (f64::from(m.rect.x) + (f64::from(x) - x0) * scale).round() as i32,
-                    y: (f64::from(m.rect.y) + (f64::from(y) - y0) * scale).round() as i32,
-                },
-                scale,
-            ))
-        } else {
-            None
-        }
-    })
-}
+pub use computer_use_core::logical_origin_to_desktop;
 
 /// What the Screenshot portal's picture should be: its origin, its size (the bounding box of every
 /// monitor's region) and the scale it is drawn at.

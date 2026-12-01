@@ -395,9 +395,17 @@ was checked end to end (`scripts/gnome-input-check/hid_click_check.py`).
   `doctor` cannot tell the spaces apart (it reports `hid.space` as `ok` for all of them, because each matches a
   monitor). The `[profiles.gnome-via-hid]` example in `config.example.toml` has it.
 - **Checked at 125 %.** With HDMI-1 at 125 % next to monitors at 100 % (one of them rotated), `logical_desktop` lands
-  the click within 0.5 px of the middle on Wayland windows on every monitor. X11 (XWayland) windows are not right there:
-  the helper's position for them is twice the real one ([#58](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/58)),
-  so `click` by element on an X11 window is wrong or refused at a fractional scale; at 100 % everywhere it is exact.
+  the click within 0.5 px of the middle on Wayland windows on every monitor, and exactly on X11 (XWayland) windows,
+  full screen and ordinary, on HDMI-1 and eDP-1 ([#58](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/58)).
+  XWayland runs at an integer scale there (2) and the X server's coordinates are twice the logical ones (measured: the X
+  root is 8160 x 4898 for a logical layout of 4080 x 2449; a window at logical (1080, 505) is at X (2160, 1010)), so
+  `a11y-atspi` divides an X window's position by that scale (the X root's width over the logical layout's width), turns
+  the logical position into desktop pixels through the monitor layout like a Wayland window's, and takes the unit of
+  its elements from the window's size: GTK reports logical pixels (the X window is twice as wide as AT-SPI says), a
+  toolkit that does not know about the scale reports X pixels (the same width); anything else has no position. One
+  X11 ordinary-window click landed (+8.5, +58.5) px off once and did not in the four runs after it; the person at the
+  desk thinks they may have touched the mouse during that run, which would do it (a real mouse moves the pointer
+  between the device's move and its press), so keep your hands off the mouse while `hid_click_check.py` runs.
 - **The serial port needs a group or a rule.** `/dev/ttyACM*` is `root:dialout`, mode 660. Adding yourself to
   `dialout` works only for sessions that start after the user manager restarts: with lingering on (the user manager
   keeps running across log-outs) a fresh log-in still has the old groups; a reboot, or a udev rule that tags the device
