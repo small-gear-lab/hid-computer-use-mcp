@@ -1,0 +1,53 @@
+//! The arguments the server appends to `accessibility_command`: `[--app NAME] --max-nodes N`.
+
+use clap::Parser;
+
+#[derive(Parser, Debug, PartialEq, Eq)]
+#[command(
+    version,
+    about = "Print the AT-SPI tree of an application as JSON, for the accessibility_command of a profile"
+)]
+pub struct Args {
+    /// The application or window whose name contains this (case-insensitive). Defaults to the application
+    /// that has the active window.
+    #[arg(long)]
+    pub app: Option<String>,
+    /// Stop after this many nodes and mark the tree truncated.
+    #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u32).range(1..=2000))]
+    pub max_nodes: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Args, clap::Error> {
+        Args::try_parse_from(std::iter::once("a11y-atspi").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn the_arguments_the_server_appends_are_accepted() {
+        assert_eq!(
+            parse(&[]).unwrap(),
+            Args {
+                app: None,
+                max_nodes: 300
+            }
+        );
+        assert_eq!(
+            parse(&["--app", "Text Editor", "--max-nodes", "50"]).unwrap(),
+            Args {
+                app: Some("Text Editor".into()),
+                max_nodes: 50
+            }
+        );
+    }
+
+    #[test]
+    fn the_node_limit_is_between_1_and_2000() {
+        assert!(parse(&["--max-nodes", "0"]).is_err());
+        assert!(parse(&["--max-nodes", "2001"]).is_err());
+        assert!(parse(&["--max-nodes", "2000"]).is_ok());
+        assert!(parse(&["--max-nodes", "many"]).is_err());
+    }
+}

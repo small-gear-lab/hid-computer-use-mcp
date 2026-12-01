@@ -1,0 +1,28 @@
+[package]
+name = "a11y-atspi"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "The accessibility backend's Linux helper: prints the AT-SPI tree of an application as the JSON `accessibility_command` expects"
+
+[[bin]]
+name = "a11y-atspi"
+path = "src/main.rs"
+
+[dependencies]
+computer-use-core = { path = "../core" }
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# atspi without its "connection" feature: that feature pulls atspi-connection with the peer-to-peer routing
+# on, which asks every application on the bus for its interfaces and gives up on the first one that
+# refuses (an AppArmor-confined snap, say). The connection comes from atspi-connection directly, without it.
+atspi = { version = "0.29", default-features = false, features = ["proxies", "wrappers", "tokio"] }
+atspi-connection = { version = "0.13", default-features = false, features = ["wrappers"] }
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+futures-util = "0.3"
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+# The X server (XWayland on a Wayland session) is asked which processes have windows on it, to tell the
+# applications whose screen coordinates are real from the Wayland ones whose are not (see geometry.rs).
+x11rb = { version = "0.13", default-features = false }
