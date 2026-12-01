@@ -2,10 +2,13 @@
 //!
 //! The server speaks **physical** virtual-desktop pixels (`computer-use-core`). GNOME/Wayland
 //! speaks **logical** pixels (physical divided by the monitor's scale, which may be fractional).
-//! The RemoteDesktop portal takes a position *inside a stream* (one stream per monitor) in that
-//! stream's logical size, so the conversion needs, for each monitor, its physical rectangle and the
-//! logical size of its stream. The scale is taken from that ratio, never from a reported scale
-//! factor, so what is sent is consistent with what the compositor really shows.
+//! The RemoteDesktop portal takes a position *inside a stream* (one stream per monitor). The stream
+//! carries the monitor at its **physical** size (the PipeWire frames are 1920x1080 for a 1920x1080 monitor
+//! at 125 %), although the portal says the stream is 1536x864 (its logical size), and the compositor takes
+//! the position in the frames' pixels: measured with a monitor at 1.25, the middle of the monitor sent as
+//! 768 of 1536 landed at 614 (768/1920 of the way), and sent as 960 of 1920 it lands in the middle. So a
+//! position is the physical offset into the monitor, and no scale is applied; the logical size of a stream
+//! is only used to tell which stream is which monitor.
 
 use computer_use_core::{Monitor, Point, Rect};
 
@@ -73,24 +76,17 @@ fn contains(r: &Rect, p: Point) -> bool {
         && (p.y as i64) < r.y as i64 + r.height as i64
 }
 
-/// A position inside a stream, in the stream's logical pixels, for the physical point `p` on
-/// the monitor `monitor`. The pixel's centre is used (`+ 0.5`), then scaled and kept inside the
-/// stream.
-pub fn to_stream_position(monitor: &Monitor, stream: &Stream, p: Point) -> (f64, f64) {
+/// A position inside a monitor's stream for the physical point `p` on the monitor `monitor`: the offset into
+/// the monitor in physical pixels (the stream's frames are at the monitor's physical size), at the pixel's
+/// centre (`+ 0.5`), kept inside the monitor.
+pub fn to_stream_position(monitor: &Monitor, p: Point) -> (f64, f64) {
     let rect = monitor.rect;
-    let scale_x = stream.width as f64 / rect.width.max(1) as f64;
-    let scale_y = stream.height as f64 / rect.height.max(1) as f64;
-    let x = ((p.x as i64 - rect.x as i64) as f64 + 0.5) * scale_x;
-    let y = ((p.y as i64 - rect.y as i64) as f64 + 0.5) * scale_y;
+    let (w, h) = (rect.width.max(1) as f64, rect.height.max(1) as f64);
+    let x = (p.x as i64 - rect.x as i64) as f64 + 0.5;
+    let y = (p.y as i64 - rect.y as i64) as f64 + 0.5;
     (
-        x.clamp(
-            0.0,
-            stream.width as f64 - f64::EPSILON * stream.width as f64,
-        ),
-        y.clamp(
-            0.0,
-            stream.height as f64 - f64::EPSILON * stream.height as f64,
-        ),
+        x.clamp(0.0, w - f64::EPSILON * w),
+        y.clamp(0.0, h - f64::EPSILON * h),
     )
 }
 
@@ -177,32 +173,38 @@ mod tests {
     }
 
     #[test]
-    fn fractional_scales_land_on_the_right_logical_pixel() {
-        // 3840x2160 physical at 1.5 is 2560x1440 logical; 1.25 is 3072x1728; 1.75 is not exact.
-        for (scale, lw, lh) in [
-            (1.5, 2560u32, 1440u32),
-            (1.25, 3072, 1728),
-            (2.0, 1920, 1080),
-        ] {
-            let m = monitor(0, 0, 0, 3840, 2160);
-            let s = stream(1, 0, 0, lw, lh);
-            let (x, y) = to_stream_position(&m, &s, Point { x: 1920, y: 1080 });
-            assert!((x - (1920.5 / scale)).abs() < 1e-9, "{scale}: {x}");
-            assert!((y - (1080.5 / scale)).abs() < 1e-9, "{scale}: {y}");
+    fn a_position_is_the_physical_offset_whatever_the_scale() {
+        // Measured with a 1920x1080 monitor at 1.25 (stream 1536x864 logical, frames 1920x1080): the middle of
+        // the monitor has to be sent as 960.5 of 1920; 768 of 1536 landed at 614 (0.8 of the way).
+        for (lw, lh) in [(1920u32, 1080u32), (1536, 864), (1280, 720)] {
+            let m = monitor(0, 1350, 631, 1920, 1080);
+            let _ = stream(1, 1080, 505, lw, lh); // however big the portal says the stream is
+            let (x, y) = to_stream_position(
+                &m,
+                Point {
+                    x: 1350 + 960,
+                    y: 631 + 540,
+                },
+            );
+            assert_eq!((x, y), (960.5, 540.5), "stream {lw}x{lh}");
         }
+        // the monitor's corners
+        let m = monitor(0, 1350, 631, 1920, 1080);
+        assert_eq!(
+            to_stream_position(&m, Point { x: 1350, y: 631 }),
+            (0.5, 0.5)
+        );
     }
 
     #[test]
     fn the_position_is_relative_to_the_monitor_including_negative_origins() {
         let m = monitor(1, 1920, -1513, 3072, 1728);
-        let s = stream(7, 1920, -1513, 3072, 1728);
         assert_eq!(
-            to_stream_position(&m, &s, Point { x: 1920, y: -1513 }),
+            to_stream_position(&m, Point { x: 1920, y: -1513 }),
             (0.5, 0.5)
         );
         let (x, y) = to_stream_position(
             &m,
-            &s,
             Point {
                 x: 1920 + 3071,
                 y: -1513 + 1727,
@@ -215,11 +217,13 @@ mod tests {
     }
 
     #[test]
-    fn the_last_pixel_stays_inside_the_stream() {
+    fn the_last_pixel_stays_inside_the_monitor() {
         let m = monitor(0, 0, 0, 1000, 500);
-        let s = stream(1, 0, 0, 800, 400);
-        let (x, y) = to_stream_position(&m, &s, Point { x: 999, y: 499 });
-        assert!(x < 800.0 && y < 400.0, "{x} {y}");
+        let (x, y) = to_stream_position(&m, Point { x: 999, y: 499 });
+        assert!(x < 1000.0 && y < 500.0, "{x} {y}");
+        // and a point beyond it is kept in
+        let (x, y) = to_stream_position(&m, Point { x: 5000, y: 5000 });
+        assert!(x < 1000.0 && y < 500.0, "{x} {y}");
     }
 
     #[test]

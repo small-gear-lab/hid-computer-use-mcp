@@ -214,7 +214,7 @@ impl Handler for PortalInput {
             Error::InvalidArgument(format!("({}, {}) is on no monitor", to.x, to.y))
         })?;
         let (monitor, stream) = &a.pairs[at];
-        let (x, y) = to_stream_position(monitor, stream, to);
+        let (x, y) = to_stream_position(monitor, to);
         self.runtime.block_on(async {
             a.remote
                 .notify_pointer_motion_absolute(
