@@ -1124,6 +1124,7 @@ dependencies = [
  "computer-use-core",
  "helper-session",
  "image",
+ "pipewire",
  "tokio",
 ]
 

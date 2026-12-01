@@ -267,6 +267,18 @@ What the first real run of `capture-portal` showed:
 4. `capture-portal` uses the Screenshot portal without a dialog once permitted. If the very first
    screenshot shows a dialog or is refused, allow it once (a wrong click can block the app until
    the stored permission is reset; Flameshot's Wayland notes describe the reset).
+   **Faster capture (optional, `capture-portal --screencast`, issue #67).** The Screenshot portal draws the whole
+   desktop and the helper crops it: about 0.8 s at integer scales, about 4 s at a fractional scale. With
+   `--screencast` the helper also keeps a ScreenCast stream per monitor (a PipeWire client in the helper) and
+   answers from the latest frame of that monitor, at the monitor's own size: **about 0.1 s** on the four-monitor
+   machine (two rotated), and every monitor came back with its own colour. Build it with
+   `cargo build --release -p helper-portal --features screencast`, which needs `libpipewire-0.3-dev` and
+   `libclang-dev` (Ubuntu: `sudo apt install libpipewire-0.3-dev libclang-dev`). The first start shows a "share
+   screen" dialog; the helper keeps the new token in `$XDG_STATE_HOME/hid-computer-use-mcp/screencast-restore-token`
+   (a separate file from the input helper's). A stream is damage-driven, so a monitor that has sent no frame
+   yet, or a frame of another size than the monitor, is captured through the Screenshot portal as before; a
+   ScreenCast that cannot start (declined, no PipeWire) is reported on the helper's stderr and leaves the
+   Screenshot portal in use. `scripts/gnome-input-check/capture_timing.py` times it.
 5. Things to check first and report: `echo $XDG_SESSION_TYPE` is `wayland`; which size the
    Screenshot portal returns on several monitors (the helper refuses a picture that is not the
    whole desktop in physical pixels, and says what it got); that a click lands on the monitor you

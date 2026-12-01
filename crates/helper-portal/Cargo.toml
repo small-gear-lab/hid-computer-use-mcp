@@ -17,6 +17,11 @@ path = "src/bin/capture-portal.rs"
 name = "input-portal"
 path = "src/bin/input-portal.rs"
 
+[features]
+# Capture one monitor at a time from a resident ScreenCast stream (capture-portal --screencast). It is a PipeWire
+# client, so building it needs libpipewire-0.3-dev and libclang-dev; the Screenshot-portal capture needs neither.
+screencast = ["dep:pipewire"]
+
 [dependencies]
 computer-use-core = { path = "../core" }
 
@@ -25,3 +30,4 @@ helper-session = { path = "../helper-session" }
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "screenshot", "remote_desktop", "screencast"] }
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+pipewire = { version = "0.10", optional = true }

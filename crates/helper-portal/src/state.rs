@@ -10,6 +10,12 @@ use std::path::{Path, PathBuf};
 
 /// `$XDG_STATE_HOME` or `~/.local/state`, then `hid-computer-use-mcp/portal-restore-token`.
 pub fn token_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    token_path_named(env, "portal-restore-token")
+}
+
+/// The same directory, another file: the ScreenCast-only session of `capture-portal --screencast` has a token of its
+/// own, because a restore token is for one session and is single-use.
+pub fn token_path_named(env: impl Fn(&str) -> Option<String>, name: &str) -> Option<PathBuf> {
     let base = env("XDG_STATE_HOME")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
@@ -18,10 +24,7 @@ pub fn token_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
                 .filter(|s| !s.is_empty())
                 .map(|h| PathBuf::from(h).join(".local").join("state"))
         })?;
-    Some(
-        base.join("hid-computer-use-mcp")
-            .join("portal-restore-token"),
-    )
+    Some(base.join("hid-computer-use-mcp").join(name))
 }
 
 pub fn read_token(path: &Path) -> Option<String> {
@@ -80,6 +83,15 @@ mod tests {
             PathBuf::from("/h/.local/state/hid-computer-use-mcp/portal-restore-token")
         );
         assert_eq!(token_path(env(&[])), None);
+    }
+
+    #[test]
+    fn another_token_file_sits_beside_the_first() {
+        let env = |k: &str| (k == "HOME").then(|| "/h".to_string());
+        assert_eq!(
+            token_path_named(env, "screencast-restore-token").unwrap(),
+            PathBuf::from("/h/.local/state/hid-computer-use-mcp/screencast-restore-token")
+        );
     }
 
     #[test]

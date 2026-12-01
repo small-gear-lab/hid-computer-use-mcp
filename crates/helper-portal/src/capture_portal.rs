@@ -11,7 +11,7 @@ use std::io::Cursor;
 use std::path::PathBuf;
 
 use ashpd::desktop::screenshot::Screenshot;
-use computer_use_core::{Error, Monitor, Result};
+use computer_use_core::{Capabilities, Error, Monitor, Result};
 use helper_session::Handler;
 use image::{imageops::FilterType, ImageFormat};
 
@@ -20,6 +20,10 @@ use crate::mutter;
 
 pub struct PortalCapture {
     runtime: tokio::runtime::Runtime,
+    /// `--screencast`: also keep a ScreenCast stream per monitor and answer from its latest frame.
+    screencast: bool,
+    #[cfg(feature = "screencast")]
+    cast: Option<crate::screencast::Cast>,
 }
 
 impl PortalCapture {
@@ -28,7 +32,38 @@ impl PortalCapture {
             runtime: tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?,
+            screencast: false,
+            #[cfg(feature = "screencast")]
+            cast: None,
         })
+    }
+
+    /// Asks for the ScreenCast capture (issue #67); the session is started by `hello`. Without the `screencast` build
+    /// feature there is nothing to ask, and that is said instead of silently using the slower path.
+    pub fn with_screencast(mut self) -> std::result::Result<Self, String> {
+        if cfg!(feature = "screencast") {
+            self.screencast = true;
+            Ok(self)
+        } else {
+            Err("this capture-portal was built without the `screencast` feature (cargo build --features screencast)"
+                .into())
+        }
+    }
+
+    /// The monitor's latest frame from the ScreenCast stream as a PNG, if there is one of the monitor's own size.
+    #[cfg(feature = "screencast")]
+    fn png_from_stream(&self, monitor: &Monitor) -> Option<Vec<u8>> {
+        let cast = self.cast.as_ref()?;
+        let node = *cast.nodes.get(&monitor.name)?;
+        let (frame, _age) = cast
+            .store
+            .latest(node, monitor.rect.width, monitor.rect.height)?;
+        frame.to_png().ok()
+    }
+
+    #[cfg(not(feature = "screencast"))]
+    fn png_from_stream(&self, _monitor: &Monitor) -> Option<Vec<u8>> {
+        None
     }
 }
 
@@ -61,6 +96,21 @@ fn path_of(uri: &str) -> Result<PathBuf> {
 const PICTURE_TOLERANCE_PX: i64 = 2;
 
 impl Handler for PortalCapture {
+    fn start(&mut self) -> Result<Option<Capabilities>> {
+        #[cfg(feature = "screencast")]
+        if self.screencast && self.cast.is_none() {
+            // A ScreenCast that cannot start (declined, no PipeWire) leaves the Screenshot portal, which still works.
+            let monitors = self.monitors()?;
+            match self.runtime.block_on(crate::screencast::start(&monitors)) {
+                Ok(cast) => self.cast = Some(cast),
+                Err(e) => {
+                    eprintln!("capture-portal: no ScreenCast ({e}); using the Screenshot portal")
+                }
+            }
+        }
+        Ok(None)
+    }
+
     fn monitors(&mut self) -> Result<Vec<Monitor>> {
         self.runtime
             .block_on(mutter::monitors())
@@ -73,6 +123,10 @@ impl Handler for PortalCapture {
             .iter()
             .find(|m| m.index == index)
             .ok_or(Error::MonitorNotFound(index))?;
+        // a frame the resident stream already holds is the monitor's current picture, and costs no portal round trip
+        if let Some(png) = self.png_from_stream(monitor) {
+            return Ok(png);
+        }
         let (origin, width, height, factor) =
             picture_layout(&monitors).expect("at least one monitor");
 

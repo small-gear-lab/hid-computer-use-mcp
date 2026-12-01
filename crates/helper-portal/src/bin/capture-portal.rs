@@ -3,6 +3,9 @@
 #[cfg(target_os = "linux")]
 fn main() -> std::io::Result<()> {
     let mut handler = helper_portal::capture_portal::PortalCapture::new()?;
+    if std::env::args().skip(1).any(|a| a == "--screencast") {
+        handler = handler.with_screencast().map_err(std::io::Error::other)?;
+    }
     helper_session::serve(
         std::io::stdin().lock(),
         std::io::stdout().lock(),
