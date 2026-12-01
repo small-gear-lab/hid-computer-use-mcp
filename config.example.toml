@@ -167,5 +167,8 @@ command = ["capture-portal"]
 backend = "hid_serial"
 port = "/dev/serial/by-id/usb-Small_Gear_Lab_HID_computer-use_device_<serial>-if00"
 hid_space = "logical_desktop"
+# The layout the DESKTOP is set to, not the one of the keyboard you would like: the device sends key positions and the
+# desktop turns them into characters. `gsettings get org.gnome.desktop.input-sources sources` says it (`jp` is "jis").
+# With the wrong one a symbol comes out as another: on a JIS desktop "us" types : as + and ( as ).
 layout = "us"
 timeout_secs = 2
