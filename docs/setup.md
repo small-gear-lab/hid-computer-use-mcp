@@ -416,7 +416,9 @@ What it does and does not do:
 ### The IME state on Linux (`ime_state`, fcitx5 with Mozc)
 
 `scripts/linux-ime/fcitx5-ime-state.sh` is the `ime_command` for a desktop whose input method is fcitx5 with Mozc
-(checked on Ubuntu 26.04 / GNOME 50 with fcitx5 5.1 and the Wayland IM frontend). It answers what is known and says
+(checked on Ubuntu 26.04 / GNOME 50 with fcitx5 5.1, with **both** frontends: fcitx5's Wayland IM, which needs a Mutter that
+serves `input-method-v2` (a local patch behind the experimental feature of that name here), and the IBus frontend that
+stock GNOME uses, by switching that feature off: the same table below came out of both). It answers what is known and says
 `unknown` for the rest, because **fcitx5 does not show Mozc's own mode**. Measured with the USB device and a window
 with a text field, typing `ka`:
 
@@ -432,6 +434,15 @@ tool then tells the model to type a letter and look at the result). Nothing else
 more, the controller's `CurrentInputMethodInfo` has a fixed label, `DebugInfo` is the same in every mode, and no panel
 (kimpanel) is in use with the Wayland IM, so no mode is sent to one. The 半角/全角 key is the fcitx5 trigger key here, and
 the Eisu and Hiragana keys are Mozc's. Plain IBus with Mozc is not covered (#31).
+
+### The experimental features these measurements were made with
+
+The fractional-scale results above (the capture of a monitor at 125 %, `logical_desktop`, XWayland at scale 2, the
+portal's pointer limit) were measured with `org.gnome.mutter experimental-features` =
+`['scale-monitor-framebuffer', 'xwayland-native-scaling', 'input-method-v2']`: the first two are Mutter's own
+experiment for fractional scaling (without the first, GNOME offers only whole scales), the third is a local patch
+(see above). Another set of features may give other numbers, the XWayland scale and the stream sizes in particular;
+read them again with `gsettings get org.gnome.mutter experimental-features` before comparing.
 
 ### Using the USB device on this GNOME desktop itself
 
