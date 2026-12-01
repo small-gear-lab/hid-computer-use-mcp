@@ -231,6 +231,17 @@ pub fn window_origin(facts: &WindowFacts, placement: &Placement) -> Origin {
             let titled: Vec<&&X11Window> = many.iter().filter(|w| w.title == facts.title).collect();
             match titled.as_slice() {
                 [one] => Some(**one),
+                [] => {
+                    // no window has this very title: the name AT-SPI gives may be a title with " - profile" added
+                    let with_suffix: Vec<&&X11Window> = many
+                        .iter()
+                        .filter(|w| title_with_suffix(&w.title, &facts.title))
+                        .collect();
+                    match with_suffix.as_slice() {
+                        [one] => Some(**one),
+                        _ => None,
+                    }
+                }
                 _ => None,
             }
         }
@@ -239,6 +250,16 @@ pub fn window_origin(facts: &WindowFacts, placement: &Placement) -> Origin {
         Some(w) => x11_origin(w, facts, placement.x11_space.as_ref()),
         None => Origin::Unknown(Unknown::Ambiguous),
     }
+}
+
+/// Whether the name AT-SPI gives a window is the window's title with something added after " - ": Chrome adds the
+/// profile name ("Chatwork - Google Chrome" is "Chatwork - Google Chrome - Marie" in AT-SPI). An empty title is not
+/// a prefix of anything.
+pub fn title_with_suffix(window_title: &str, atspi_title: &str) -> bool {
+    !window_title.is_empty()
+        && atspi_title
+            .strip_prefix(window_title)
+            .is_some_and(|rest| rest.starts_with(" - "))
 }
 
 /// Where an X window's content starts on the desktop, and the scale for its elements.
@@ -376,6 +397,44 @@ mod tests {
             window_origin(&facts(None, "mine"), &p),
             Origin::Unknown(Unknown::Wayland)
         );
+    }
+
+    #[test]
+    fn a_title_with_the_profile_name_added_picks_its_window() {
+        let chrome = vec![
+            x11(200, "Chatwork - Google Chrome", 0, 0, (0, 0)),
+            x11(200, "Sheet - Google Chrome", 500, 500, (0, 0)),
+            x11(200, "Drive - Google Chrome", 900, 0, (0, 0)),
+        ];
+        let at = |title: &str| {
+            window_origin(
+                &facts(Some(200), title),
+                &placement(chrome.clone(), Shell::Absent),
+            )
+        };
+        assert_eq!(
+            at("Sheet - Google Chrome - Marie"),
+            known(500, 500, Source::X11)
+        );
+        // the exact title still wins, and no window is guessed when none fits
+        assert_eq!(at("Drive - Google Chrome"), known(900, 0, Source::X11));
+        assert_eq!(
+            at("Other - Google Chrome - Marie"),
+            Origin::Unknown(Unknown::Ambiguous)
+        );
+        // two titles that are both prefixes of the name are not told apart
+        let two = vec![x11(200, "A", 1, 1, (0, 0)), x11(200, "A - B", 2, 2, (0, 0))];
+        assert_eq!(
+            window_origin(
+                &facts(Some(200), "A - B - Marie"),
+                &placement(two, Shell::Absent)
+            ),
+            Origin::Unknown(Unknown::Ambiguous)
+        );
+        assert!(title_with_suffix("Chat", "Chat - Chrome"));
+        assert!(!title_with_suffix("Chat", "Chatwork - Chrome"));
+        assert!(!title_with_suffix("", " - x"));
+        assert!(!title_with_suffix("A", "A"));
     }
 
     #[test]

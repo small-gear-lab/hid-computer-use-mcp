@@ -335,12 +335,44 @@ async fn read_node(
 ) -> Option<Read> {
     let acc: AccessibleProxy<'_> = object.as_accessible_proxy(conn.connection()).await.ok()?;
     let proxies = acc.proxies().await.ok();
-    let (name, description, role_name, state, children) = tokio::join!(
+    // Everything about the node is asked for at once: each answer is a round trip over D-Bus (Chrome's tree of
+    // 2000 nodes took 5 s when the position and the actions were asked for one after the other).
+    let extents_of = async {
+        match &proxies {
+            Some(p) => match p.component().await {
+                Ok(component) => call(component.get_extents(CoordType::Window))
+                    .await
+                    .map(Extents::from_tuple),
+                Err(_) => None,
+            },
+            None => None,
+        }
+    };
+    let actions_of = async {
+        match &proxies {
+            Some(p) => match p.action().await {
+                Ok(action) => call(action.get_actions())
+                    .await
+                    .map(|list| {
+                        list.into_iter()
+                            .map(|a| a.name)
+                            .filter(|n| !n.is_empty())
+                            .collect::<Vec<String>>()
+                    })
+                    .unwrap_or_default(),
+                Err(_) => Vec::new(),
+            },
+            None => Vec::new(),
+        }
+    };
+    let (name, description, role_name, state, children, extents, actions) = tokio::join!(
         call(acc.name()),
         call(acc.description()),
         call(acc.get_role_name()),
         call(acc.get_state()),
         call(acc.get_children()),
+        extents_of,
+        actions_of,
     );
     let role_name = match role_name.filter(|r| !r.trim().is_empty()) {
         Some(r) => r,
@@ -354,30 +386,6 @@ async fn read_node(
     let raw_refs: Vec<&str> = raw_states.iter().map(String::as_str).collect();
     let states = names::states(&raw_refs, &role_name);
 
-    let extents = match &proxies {
-        Some(p) => match p.component().await {
-            Ok(component) => call(component.get_extents(CoordType::Window))
-                .await
-                .map(Extents::from_tuple),
-            Err(_) => None,
-        },
-        None => None,
-    };
-    let actions = match &proxies {
-        Some(p) => match p.action().await {
-            Ok(action) => call(action.get_actions())
-                .await
-                .map(|list| {
-                    list.into_iter()
-                        .map(|a| a.name)
-                        .filter(|n| !n.is_empty())
-                        .collect()
-                })
-                .unwrap_or_default(),
-            Err(_) => Vec::new(),
-        },
-        None => Vec::new(),
-    };
     let value = value_of(proxies.as_ref(), &raw_states, &role_name).await;
 
     let mut description = description.filter(|d| !d.is_empty());

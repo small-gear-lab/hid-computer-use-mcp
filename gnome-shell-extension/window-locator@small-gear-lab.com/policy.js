@@ -81,10 +81,21 @@ export function withListAllowed(config, caller) {
 }
 
 /**
+ * Whether the name AT-SPI gives a window is that window's title with something added after " - ": Chrome adds
+ * the profile name ("Chatwork - Google Chrome" is "Chatwork - Google Chrome - Marie" in AT-SPI). A title that
+ * is empty is not a prefix of anything.
+ */
+export function titleWithSuffix(windowTitle, atspiTitle) {
+    return typeof windowTitle === 'string' && windowTitle !== '' && typeof atspiTitle === 'string' &&
+        atspiTitle.startsWith(`${windowTitle} - `);
+}
+
+/**
  * Which of `windows` ({pid, title, ...}) is the one the caller means. The caller knows a process and a title
  * (from AT-SPI). One window of that process is it; several are told apart by the title, and only when the
- * title picks out exactly one. Anything else is "ambiguous" (the process has windows, none can be chosen)
- * or "none" (it has none): never a guess.
+ * title picks out exactly one: the same title, or else the one that the AT-SPI name is the title plus
+ * " - suffix" of (the profile name Chrome adds). Anything else is "ambiguous" (the process has windows, none can
+ * be chosen) or "none" (it has none): never a guess.
  */
 export function pickWindow(windows, pid, title) {
     const ofProcess = windows.filter(w => w.pid === pid);
@@ -95,5 +106,10 @@ export function pickWindow(windows, pid, title) {
     const titled = ofProcess.filter(w => w.title === title);
     if (titled.length === 1)
         return {kind: 'found', window: titled[0]};
+    if (titled.length === 0) {
+        const withSuffix = ofProcess.filter(w => titleWithSuffix(w.title, title));
+        if (withSuffix.length === 1)
+            return {kind: 'found', window: withSuffix[0]};
+    }
     return {kind: 'ambiguous'};
 }
