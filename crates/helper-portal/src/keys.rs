@@ -147,9 +147,30 @@ pub fn keysym(c: char) -> u32 {
     }
 }
 
+/// The first character of `text` that the portal cannot be trusted to type, if any. GNOME's remote input takes a
+/// keysym and drops it when no key of the current keyboard layout types it, and says nothing: measured with a
+/// Japanese layout, `é`, `ñ`, half-width katakana and `あいう日本語` were all lost while the call answered ok and
+/// printable ASCII, Enter and Tab arrived. Only those are typed.
+pub fn untypeable(text: &str) -> Option<char> {
+    text.chars()
+        .find(|c| !(matches!(c, '\n' | '\r' | '\t') || (0x20..=0x7e).contains(&(*c as u32))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_printable_ascii_enter_and_tab_are_typed() {
+        assert_eq!(untypeable("Hello, world! 0123 ~{}\n\t"), None);
+        assert_eq!(untypeable(""), None);
+        // measured to be lost silently
+        for c in ['é', 'ñ', 'ｱ', 'あ', '日', '€', '\u{7f}', '\u{1b}'] {
+            assert_eq!(untypeable(&format!("ab{c}cd")), Some(c), "{c:?}");
+        }
+        // the first one is reported
+        assert_eq!(untypeable("aあい"), Some('あ'));
+    }
 
     fn combo(s: &str) -> KeyCombo {
         s.parse().unwrap()

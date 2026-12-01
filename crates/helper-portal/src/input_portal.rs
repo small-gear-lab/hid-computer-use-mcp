@@ -21,7 +21,7 @@ use computer_use_core::{
 };
 use helper_session::Handler;
 
-use crate::keys::{combo_events, keysym, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT};
+use crate::keys::{combo_events, keysym, untypeable, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT};
 use crate::mapping::{match_streams, monitor_at, to_stream_position, Stream};
 use crate::{mutter, state};
 
@@ -285,6 +285,15 @@ impl Handler for PortalInput {
     }
 
     fn type_text(&mut self, text: &str) -> Result<()> {
+        // Everything is checked first, so nothing is typed when part of the text cannot be: GNOME drops a keysym
+        // that no key of the layout types, and the call still says ok.
+        if let Some(c) = untypeable(text) {
+            return Err(Error::InvalidArgument(format!(
+                "cannot type {c:?} through the portal: GNOME drops characters that are not on the keyboard layout \
+                 without saying so, so only printable ASCII, Enter and Tab are typed. For Japanese turn the IME on \
+                 (zenkakuhankaku), type the reading in romaji and convert it with henkan and Enter"
+            )));
+        }
         for c in text.chars() {
             let sym = keysym(c) as i32;
             self.key_state(sym, true, true)?;
