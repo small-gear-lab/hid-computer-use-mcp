@@ -108,7 +108,7 @@ impl InputBackend for HidInput {
         Capabilities {
             monitors: match self.hid_space {
                 HidSpace::Primary => MonitorReach::PrimaryOnly,
-                HidSpace::VirtualDesktop => MonitorReach::All,
+                HidSpace::VirtualDesktop | HidSpace::LogicalDesktop => MonitorReach::All,
                 HidSpace::Monitor(i) => MonitorReach::Only(vec![i]),
             },
             pointer: PointerKind::Absolute,
@@ -128,7 +128,7 @@ impl InputBackend for HidInput {
                 self.hid_space
             ))
         })?;
-        let (x, y) = desktop_to_hid(&space, to);
+        let (x, y) = desktop_to_hid(&space, self.hid_space.place(&monitors, to));
         self.send(Command::MouseMove { x, y })
     }
 

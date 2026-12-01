@@ -13,7 +13,8 @@ STOP_FILE  the `stop_file` of the profile: when given, one more case creates it 
 
 For each kind of window (X11 through XWayland or Wayland; full screen or an ordinary window) it opens the test
 window (probe_window.py) on the primary monitor (or the one named in HID_CHECK_MONITOR, e.g. `eDP-1`; a monitor the
-profile's `hid_space` cannot reach must be refused, which this reports as a problem), reads the UI tree
+profile's `hid_space` cannot reach must be refused, which this reports as a problem; HID_CHECK_ONLY=wayland or x11
+runs only those cases), reads the UI tree
 through the server's `ui_tree`, clicks the label by `element_index` + `snapshot_id`, and compares where the
 window itself says the click arrived with the middle of the window. A window the helper cannot place must make
 `click` refuse, not click somewhere else.
@@ -159,8 +160,12 @@ def main():
     primary = next(m for m in monitors if (m["name"] == wanted if wanted else m.get("primary")))
     rect = primary["rect"]
     say(f"test windows on the {'monitor' if wanted else 'primary monitor'} {primary.get('name')} ({rect}, scale {primary.get('scale_factor')})")
-    at = f"@{rect['x']},{rect['y']}"
+    # the test window picks its monitor by the monitor's logical position (what GDK reports on X11 and on
+    # Wayland); desktop pixels are the logical layout times the largest scale, so divide it out again
+    largest = max(m.get("scale_factor") or 1.0 for m in monitors)
+    at = f"@{round(rect['x'] / largest)},{round(rect['y'] / largest)}"
     name = primary.get("name")
+    only = os.environ.get("HID_CHECK_ONLY")
     results = []
     for case, env, monitor, expect in (
         ("x11 full screen", {"GDK_BACKEND": "x11"}, at, True),
@@ -168,6 +173,8 @@ def main():
         ("wayland full screen", {"GDK_BACKEND": "wayland"}, name, True),
         ("wayland ordinary window", {"GDK_BACKEND": "wayland", "PROBE_WINDOWED": "800x500"}, name, True),
     ):
+        if only and not case.startswith(only):
+            continue
         results.append(run_case(case, env, monitor, mcp, expect))
         if ": OK" not in results[-1]:
             # a click that went somewhere else would go to somewhere else again: stop before the next one

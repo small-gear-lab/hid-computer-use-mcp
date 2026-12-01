@@ -139,9 +139,11 @@ start_timeout_secs = 120
 # accessibility_command = ["a11y-atspi"]
 
 # The USB HID device plugged into the GNOME desktop that runs the server (docs/setup.md section 7): the portal
-# helpers look, the device clicks and types. On Mutter the device's absolute range is the WHOLE desktop (the
-# bounding rectangle of all monitors), so hid_space is "virtual_desktop", not "primary" (measured: a click aimed at
-# the middle of a window was 396 px too low with "primary", and exact with "virtual_desktop").
+# helpers look, the device clicks and types. On Mutter the device's absolute range is the WHOLE desktop in the
+# compositor's LOGICAL pixels, so hid_space is "logical_desktop", not "primary" (measured: a click aimed at the middle
+# of a window was 396 px too low with "primary"). "virtual_desktop" is the same while every monitor has one scale, and
+# about 100 px off with 125 % next to 100 %, because the desktop pixels are the logical positions times the largest
+# scale and the sizes are not.
 [profiles.gnome-via-hid]
 max_long_edge = 1568
 accessibility_command = ["a11y-atspi"]
@@ -154,6 +156,6 @@ command = ["capture-portal"]
 [profiles.gnome-via-hid.input]
 backend = "hid_serial"
 port = "/dev/serial/by-id/usb-Small_Gear_Lab_HID_computer-use_device_<serial>-if00"
-hid_space = "virtual_desktop"
+hid_space = "logical_desktop"
 layout = "us"
 timeout_secs = 2
