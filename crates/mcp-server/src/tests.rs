@@ -2014,3 +2014,404 @@ async fn doctor_is_read_only_and_listed() {
         Some(true)
     );
 }
+
+// ---- run_batch ---------------------------------------------------------------------------
+
+fn summary(result: &CallToolResult) -> Value {
+    serde_json::from_str(&message(result)).unwrap()
+}
+
+fn step_status(summary: &Value) -> Vec<String> {
+    summary["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["status"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_batch_runs_its_steps_in_order_and_reports_each() {
+    let rig = rig().await;
+    let result = rig
+        .call(
+            "run_batch",
+            json!({
+                "intent": "type a greeting into the focused field",
+                "steps": [
+                    {"tool": "screenshot"},
+                    {"tool": "click", "x": 784, "y": 441, "settle_ms": 1},
+                    {"tool": "type_text", "text": "hi"},
+                    {"tool": "key", "combo": "enter"},
+                    {"tool": "list_windows"},
+                ],
+                "on_error": "stop",
+            }),
+        )
+        .await;
+    // list_windows has no source in this rig: that step fails, the others did what they were asked
+    let s = summary(&result);
+    assert_eq!(
+        step_status(&s),
+        ["done", "done", "done", "done", "failed"],
+        "{s}"
+    );
+    assert!(is_error(&result), "a failed step makes the result an error");
+    assert_eq!(s["ok"], false);
+    assert_eq!(
+        rig.input.events(),
+        vec![
+            InputEvent::Move(Point { x: 960, y: 540 }),
+            InputEvent::Click(MouseButton::Left, 1),
+            InputEvent::Text("hi".into()),
+            InputEvent::Key("enter".parse().unwrap()),
+        ]
+    );
+    // the screenshot's image comes after the summary, under a line that says whose it is
+    let blocks = content(&result);
+    assert!(blocks[1]["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("step 1 (screenshot)"));
+    assert_eq!(blocks[2]["type"], "image");
+}
+
+#[tokio::test]
+async fn a_batch_of_steps_that_all_work_is_a_success() {
+    let rig = rig().await;
+    let result = rig
+        .call(
+            "run_batch",
+            json!({"intent": "look and move", "steps": [
+                {"tool": "screenshot"}, {"tool": "mouse_move", "x": 10, "y": 10},
+                {"tool": "scroll", "dy": 2}, {"tool": "wait", "seconds": 0},
+            ]}),
+        )
+        .await;
+    assert!(!is_error(&result), "{}", message(&result));
+    let s = summary(&result);
+    assert_eq!(
+        (s["ok"].clone(), s["done"].clone(), s["failed"].clone()),
+        (json!(true), json!(4), json!(0))
+    );
+}
+
+#[tokio::test]
+async fn by_default_a_failed_step_stops_the_batch_and_skips_the_rest() {
+    let rig = rig().await;
+    rig.call("screenshot", json!({})).await;
+    let result = rig
+        .call(
+            "run_batch",
+            json!({"intent": "x", "steps": [
+                {"tool": "click", "x": 10},                      // x without y: fails
+                {"tool": "type_text", "text": "never"},
+                {"tool": "key", "combo": "enter"},
+            ]}),
+        )
+        .await;
+    let s = summary(&result);
+    assert_eq!(step_status(&s), ["failed", "skipped", "skipped"], "{s}");
+    assert!(s["steps"][0]["error"]
+        .as_str()
+        .unwrap()
+        .contains("both x and y"));
+    assert_eq!(
+        (s["failed"].clone(), s["skipped"].clone()),
+        (json!(1), json!(2))
+    );
+    assert!(rig.input.events().is_empty());
+}
+
+#[tokio::test]
+async fn on_error_continue_runs_the_rest_after_a_failure() {
+    let rig = rig().await;
+    rig.call("screenshot", json!({})).await;
+    let result = rig
+        .call(
+            "run_batch",
+            json!({"intent": "x", "on_error": "continue", "steps": [
+                {"tool": "click", "x": 10},
+                {"tool": "type_text", "text": "still typed"},
+            ]}),
+        )
+        .await;
+    let s = summary(&result);
+    assert_eq!(step_status(&s), ["failed", "done"], "{s}");
+    assert_eq!(
+        rig.input.events(),
+        vec![InputEvent::Text("still typed".into())]
+    );
+    assert!(
+        is_error(&result),
+        "one failure still makes the result an error"
+    );
+}
+
+#[tokio::test]
+async fn a_batch_that_cannot_be_run_as_asked_is_refused_with_nothing_run() {
+    let rig = rig().await;
+    rig.call("screenshot", json!({})).await;
+    let click = json!({"tool": "click", "x": 10, "y": 10});
+    let many: Vec<Value> = (0..21).map(|_| click.clone()).collect();
+    for (args, expected) in [
+        (json!({"intent": "", "steps": [click]}), "intent"),
+        (json!({"intent": "   ", "steps": [click]}), "intent"),
+        (json!({"intent": "x", "steps": []}), "at least one"),
+        (json!({"intent": "x", "steps": many}), "at most 20"),
+        (
+            json!({"intent": "x".repeat(601), "steps": [click]}),
+            "at most 600",
+        ),
+        (
+            json!({"intent": "x", "steps": [click, {"tool": "key", "combo": "ctrl+banana"}]}),
+            "step 2",
+        ),
+        (
+            json!({"intent": "x", "steps": [click, {"tool": "wait", "seconds": 31}]}),
+            "step 2 (wait)",
+        ),
+        (
+            json!({"intent": "x", "steps": [
+            {"tool": "wait", "seconds": 30}, {"tool": "wait", "seconds": 30}, {"tool": "wait", "seconds": 30},
+            {"tool": "wait", "seconds": 30}, {"tool": "wait", "seconds": 1}]}),
+            "add up",
+        ),
+        (
+            json!({"intent": "x", "steps": [click, {"tool": "click", "x": 1, "y": 1, "settle_ms": 20000}]}),
+            "settle_ms",
+        ),
+        (
+            json!({"intent": "x", "steps": [click, {"tool": "key", "combo": "enter", "include_tree": true}]}),
+            "include_tree",
+        ),
+        (
+            json!({"intent": "x", "steps": [click, {"tool": "key", "combo": "enter", "via": "nope"}]}),
+            "nope",
+        ),
+    ] {
+        let result = rig.call("run_batch", args.clone()).await;
+        assert!(is_error(&result), "{args}");
+        assert!(
+            message(&result).contains(expected),
+            "{expected}: {}",
+            message(&result)
+        );
+    }
+    assert!(rig.input.events().is_empty(), "{:?}", rig.input.events());
+}
+
+#[tokio::test]
+async fn a_step_that_is_not_one_of_the_listed_tools_is_not_accepted() {
+    let rig = rig().await;
+    for tool in ["run_batch", "doctor", "nonsense"] {
+        let outcome = rig
+            .client
+            .call_tool(
+                CallToolRequestParams::new("run_batch").with_arguments(
+                    json!({"intent": "x", "steps": [{"tool": tool}]})
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                ),
+            )
+            .await;
+        let refused = outcome.is_err() || outcome.unwrap().is_error == Some(true);
+        assert!(refused, "{tool}");
+    }
+    assert!(rig.input.events().is_empty());
+}
+
+#[tokio::test]
+async fn run_batch_is_listed_and_the_instructions_mention_it() {
+    let rig = rig().await;
+    let tools = rig.client.list_all_tools().await.unwrap();
+    let tool = tools
+        .iter()
+        .find(|t| t.name == "run_batch")
+        .expect("listed");
+    assert_ne!(
+        tool.annotations.as_ref().and_then(|a| a.read_only_hint),
+        Some(true)
+    );
+    assert!(rig.server.instructions_for_tests().contains("run_batch"));
+}
+
+// ---- run_batch and the confirmation keys -------------------------------------------------
+
+impl Confirmed {
+    async fn batch(&self, args: Value) -> CallToolResult {
+        self.client
+            .call_tool(
+                CallToolRequestParams::new("run_batch")
+                    .with_arguments(args.as_object().unwrap().clone()),
+            )
+            .await
+            .unwrap()
+    }
+
+    fn events(&self) -> Vec<InputEvent> {
+        self.input.events()
+    }
+}
+
+fn closing_batch() -> Value {
+    json!({
+        "intent": "save the note, then close Notepad so the desktop is as it was",
+        "steps": [
+            {"tool": "key", "combo": "ctrl+s"},
+            {"tool": "type_text", "text": "done"},
+            {"tool": "key", "combo": "alt+f4"},
+        ],
+        "key_purposes": [{"key": "ALT+F4", "purpose": "close the Notepad window I opened"}],
+    })
+}
+
+#[tokio::test]
+async fn a_confirmation_key_without_a_purpose_is_refused_and_the_error_names_it() {
+    let rig = confirm_rig(Answer::Approve, vec![alt_f4()], vec![]).await;
+    let mut args = closing_batch();
+    args.as_object_mut().unwrap().remove("key_purposes");
+    let result = rig.batch(args).await;
+    assert!(is_error(&result));
+    assert!(
+        message(&result).contains("alt+f4") && message(&result).contains("key_purposes"),
+        "{}",
+        message(&result)
+    );
+    assert_eq!(
+        rig.asked.load(Ordering::SeqCst),
+        0,
+        "nobody is asked about a batch that is not ready"
+    );
+    assert!(rig.events().is_empty());
+}
+
+#[tokio::test]
+async fn the_whole_batch_is_approved_once_with_the_intent_and_the_reasons() {
+    let rig = confirm_rig(Answer::Approve, vec![alt_f4()], vec![]).await;
+    let result = rig.batch(closing_batch()).await;
+    assert!(!is_error(&result), "{}", message(&result));
+    assert_eq!(
+        rig.asked.load(Ordering::SeqCst),
+        1,
+        "one question for the batch, none for the key"
+    );
+    let asked = rig.messages.lock().unwrap().join("\n");
+    for expected in [
+        "save the note, then close Notepad",
+        "alt+f4: close the Notepad window I opened",
+        "1. press ctrl+s",
+        "2. type 4 characters",
+        "3. press alt+f4",
+    ] {
+        assert!(asked.contains(expected), "{expected}\n---\n{asked}");
+    }
+    assert!(!asked.contains("done"), "typed text is not shown: {asked}");
+    assert_eq!(rig.events().len(), 3);
+    assert_eq!(rig.events()[2], InputEvent::Key("alt+f4".parse().unwrap()));
+}
+
+#[tokio::test]
+async fn a_batch_that_is_not_approved_runs_nothing_not_even_the_steps_before_the_key() {
+    for answer in [
+        Answer::Decline,
+        Answer::Cancel,
+        Answer::AcceptButUntick,
+        Answer::Fail,
+    ] {
+        let rig = confirm_rig(answer, vec![alt_f4()], vec![]).await;
+        let result = rig.batch(closing_batch()).await;
+        assert!(is_error(&result));
+        assert!(
+            message(&result).contains("nothing was run"),
+            "{}",
+            message(&result)
+        );
+        assert_eq!(rig.asked.load(Ordering::SeqCst), 1);
+        assert!(rig.events().is_empty(), "{:?}", rig.events());
+    }
+}
+
+#[tokio::test]
+async fn a_client_that_cannot_be_asked_runs_nothing_and_says_why() {
+    let rig = rig_with(MockInput::reaching_all(), |s| {
+        s.with_confirm_keys(vec![alt_f4()])
+    })
+    .await;
+    let result = rig.call("run_batch", closing_batch()).await;
+    assert!(is_error(&result));
+    assert!(
+        message(&result).contains("elicitation"),
+        "{}",
+        message(&result)
+    );
+    assert!(rig.input.events().is_empty());
+}
+
+#[tokio::test]
+async fn a_blocked_key_refuses_the_whole_batch_before_any_step_and_asks_nobody() {
+    let rig = confirm_rig(Answer::Approve, vec![alt_f4()], vec![alt_f4()]).await;
+    let result = rig.batch(closing_batch()).await;
+    assert!(is_error(&result));
+    assert!(
+        message(&result).contains("blocked") && message(&result).contains("step 3"),
+        "{}",
+        message(&result)
+    );
+    assert_eq!(rig.asked.load(Ordering::SeqCst), 0);
+    assert!(
+        rig.events().is_empty(),
+        "the steps before the blocked key did not run either"
+    );
+}
+
+#[tokio::test]
+async fn a_batch_without_confirmation_keys_is_not_put_to_anyone() {
+    let rig = confirm_rig(Answer::Decline, vec![alt_f4()], vec![]).await;
+    let result = rig
+        .batch(json!({"intent": "copy", "steps": [{"tool": "key", "combo": "ctrl+c"}]}))
+        .await;
+    assert!(!is_error(&result), "{}", message(&result));
+    assert_eq!(rig.asked.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.events().len(), 1);
+}
+
+#[tokio::test]
+async fn purposes_for_keys_that_are_not_in_the_batch_are_ignored_and_a_key_is_explained_once() {
+    let rig = confirm_rig(Answer::Approve, vec![alt_f4()], vec![]).await;
+    let result = rig
+        .batch(json!({
+            "intent": "close two windows",
+            "steps": [{"tool": "key", "combo": "alt+f4"}, {"tool": "key", "combo": "ALT+f4"}],
+            "key_purposes": [
+                {"key": "alt+f4", "purpose": "close each window"},
+                {"key": "ctrl+alt+delete", "purpose": "not in the batch"},
+            ],
+        }))
+        .await;
+    assert!(!is_error(&result), "{}", message(&result));
+    let asked = rig.messages.lock().unwrap().join("\n");
+    assert_eq!(
+        asked.matches("alt+f4: close each window").count(),
+        1,
+        "{asked}"
+    );
+    assert!(!asked.contains("not in the batch"), "{asked}");
+    assert_eq!(rig.events().len(), 2);
+}
+
+#[tokio::test]
+async fn a_failure_before_the_confirmation_key_stops_the_batch_and_the_key_is_not_pressed() {
+    let rig = confirm_rig(Answer::Approve, vec![alt_f4()], vec![]).await;
+    let result = rig
+        .batch(json!({
+            "intent": "close the window",
+            "steps": [{"tool": "click", "x": 5}, {"tool": "key", "combo": "alt+f4"}],
+            "key_purposes": [{"key": "alt+f4", "purpose": "close it"}],
+        }))
+        .await;
+    let s = summary(&result);
+    assert_eq!(step_status(&s), ["failed", "skipped"], "{s}");
+    assert!(rig.events().is_empty());
+}

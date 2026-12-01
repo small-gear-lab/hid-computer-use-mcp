@@ -189,6 +189,21 @@ every profile gets it, on by default:
   Only a clear yes runs the key, once. A decline, a cancel, an unticked box, a timeout (60 s) and an
   error all refuse it, and **a client that does not support elicitation gets a refusal** that says
   how to change the setting, never a silent pass.
+- **Batches** (`run_batch`) change how a person is asked, not what is allowed. A batch is up to 20
+  steps, each exactly what the tool of that name does, so every step still passes the guard above (the
+  limits count per operation, so a long batch of clicks can trip `max_per_second`; that step fails and
+  `on_error` says what follows). The model says what the batch is for (`intent`) and, for each key
+  combination in it that is on the confirmation list, why it is pressed (`key_purposes`). A confirm key
+  without a reason refuses the batch and the error names it. A batch with such keys is put to the person
+  **once, as a whole**: the intent, the list of steps (typed text is not repeated, only its length) and
+  the keys with their reasons. A yes lets the batch press them without asking again; a no, a cancel,
+  an error and a client that cannot be asked all run nothing. A batch without confirm keys is not put
+  to anyone, like the calls it consists of. A **blocked key refuses the whole batch before its first
+  step**, and everything else that can be checked without running (arguments, key syntax, waits that add
+  up past 120 s, an `include_tree` the setup cannot meet) is checked first, so a refused batch has done
+  nothing. What follows a step that fails at run time is the caller's choice (`on_error`: `stop`, the
+  default, skips the rest; `continue` runs it); the answer lists every step as `done`, `failed` or
+  `skipped`, and is an error result when any step failed or was skipped.
 - **Stop file**: while the `stop_file` exists, all input is refused. Creating a file is the
   quickest way to stop the model from outside; the USB device has its own button for the same
   purpose ([protocol.md](protocol.md)).
