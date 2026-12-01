@@ -238,6 +238,10 @@ impl State {
                 if dx.abs() > MAX_REL || dy.abs() > MAX_REL {
                     return bad_args(id, "relative move out of range");
                 }
+                if dx == 0 && dy == 0 {
+                    // Like the firmware: no report for a move of nothing (it still passes the stop gate above).
+                    return Response::ok(id);
+                }
                 Action::MoveRel(dx, dy)
             }
             Command::KeyTap { modifiers, usage } => Action::KeyTap(modifiers, usage),

@@ -1842,3 +1842,175 @@ async fn list_windows_is_read_only_and_mentioned_only_when_it_can_be_read() {
         .instructions_for_tests()
         .contains("list_windows"));
 }
+
+// ---- doctor ---------------------------------------------------------------------------
+
+fn report_of(result: &CallToolResult) -> Value {
+    serde_json::from_str(&message(result)).unwrap()
+}
+
+fn check<'a>(report: &'a Value, name: &str) -> &'a Value {
+    report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("no check {name}: {report}"))
+}
+
+#[tokio::test]
+async fn doctor_on_a_bare_setup_is_ok_and_says_what_is_not_set_up() {
+    let rig = rig().await;
+    let report = report_of(&rig.call("doctor", json!({})).await);
+    assert_eq!(report["ok"], true, "{report}");
+    assert_eq!(check(&report, "capture")["status"], "ok");
+    assert!(check(&report, "capture")["detail"]
+        .as_str()
+        .unwrap()
+        .contains("2 monitor"));
+    assert_eq!(check(&report, "input.reach")["status"], "ok");
+    for name in ["ime", "windows", "accessibility"] {
+        assert_eq!(check(&report, name)["status"], "off", "{name}");
+    }
+    assert!(rig.input.events().is_empty(), "a check sends no input");
+}
+
+#[tokio::test]
+async fn doctor_with_everything_set_up_reads_each_part_once() {
+    let a11y = Arc::new(MockAccessibility::default());
+    let for_server = a11y.clone();
+    let rig = rig_with(MockInput::reaching_all(), move |s| {
+        s.with_ime_source(Arc::new(FakeIme(Ok(crate::ime::ImeState {
+            open: Some(true),
+            conversion: Some(9),
+        }))))
+        .with_window_lister(Arc::new(FakeWindows(Ok(three_windows()))))
+        .with_accessibility(for_server)
+    })
+    .await;
+    let report = report_of(&rig.call("doctor", json!({})).await);
+    assert_eq!(report["ok"], true, "{report}");
+    assert!(check(&report, "ime")["detail"]
+        .as_str()
+        .unwrap()
+        .contains("on"));
+    assert!(check(&report, "windows")["detail"]
+        .as_str()
+        .unwrap()
+        .contains("3 windows"));
+    assert_eq!(check(&report, "accessibility")["status"], "ok");
+    // the tree is read as small as it can be: one node
+    assert_eq!(a11y.requests().len(), 1);
+    assert_eq!(a11y.requests()[0].max_nodes, 1);
+    // and reading it for the check does not replace the model's snapshot
+    let result = rig.call("click", json!({"element_index": 2})).await;
+    assert!(
+        is_error(&result) && message(&result).contains("ui_tree"),
+        "{}",
+        message(&result)
+    );
+    assert!(rig.input.events().is_empty());
+}
+
+#[tokio::test]
+async fn doctor_reports_each_failing_part_with_its_message_and_is_not_ok() {
+    let rig = rig_with(MockInput::reaching_all(), |s| {
+        s.with_ime_source(Arc::new(FakeIme(Err("the IME command failed: ime boom"))))
+            .with_window_lister(Arc::new(FakeWindows(Err(
+                "the window list command failed: win boom",
+            ))))
+            .with_accessibility(Arc::new(FailingTree))
+    })
+    .await;
+    let report = report_of(&rig.call("doctor", json!({})).await);
+    assert_eq!(report["ok"], false);
+    for (name, boom) in [
+        ("ime", "ime boom"),
+        ("windows", "win boom"),
+        ("accessibility", "boom"),
+    ] {
+        let c = check(&report, name);
+        assert_eq!(c["status"], "fail", "{name}");
+        assert!(c["detail"].as_str().unwrap().contains(boom), "{c}");
+    }
+    assert!(report["summary"].as_str().unwrap().starts_with("3 failed"));
+}
+
+#[tokio::test]
+async fn an_empty_tree_and_an_unknown_ime_are_told_apart_from_a_failure() {
+    let rig = rig_with(MockInput::reaching_all(), |s| {
+        s.with_ime_source(Arc::new(FakeIme(Ok(crate::ime::ImeState::default()))))
+            .with_accessibility(Arc::new(MockAccessibility::new(UiTree::default())))
+    })
+    .await;
+    let report = report_of(&rig.call("doctor", json!({})).await);
+    // an IME that cannot be read is a warning: the tool works, the window may not have one
+    assert_eq!(check(&report, "ime")["status"], "warn");
+    // a helper that answers with nothing is not working
+    assert_eq!(check(&report, "accessibility")["status"], "fail");
+    assert_eq!(report["ok"], false);
+}
+
+#[tokio::test]
+async fn doctor_warns_about_monitors_the_input_cannot_reach_and_stays_ok() {
+    let primary_only = MockInput::new(Capabilities {
+        monitors: MonitorReach::PrimaryOnly,
+        pointer: PointerKind::Absolute,
+        hid_space: None,
+        secure_desktop: true,
+        pre_boot: true,
+        needs_target_software: false,
+    });
+    let rig = rig_with(primary_only, |s| s).await;
+    let report = report_of(&rig.call("doctor", json!({})).await);
+    let reach = check(&report, "input.reach");
+    assert_eq!(reach["status"], "warn");
+    assert!(
+        reach["detail"].as_str().unwrap().contains("monitor(s) 0"),
+        "{reach}"
+    );
+    assert_eq!(report["ok"], true, "a warning is not a failure");
+}
+
+#[tokio::test]
+async fn doctor_checks_every_input_alternative_under_its_own_name() {
+    let rig = rig_with(MockInput::reaching_all(), |s| {
+        s.with_alternative("hid", Arc::new(crate::NoInput))
+    })
+    .await;
+    let report = report_of(&rig.call("doctor", json!({})).await);
+    // the look-only backend reaches nothing and says so itself, instead of a reach warning
+    assert_eq!(check(&report, "input.hid.input")["status"], "ok");
+    assert!(check(&report, "input.hid.input")["detail"]
+        .as_str()
+        .unwrap()
+        .contains("look-only"));
+    assert!(report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|c| c["name"] != "input.hid.reach"));
+}
+
+#[tokio::test]
+async fn doctor_with_a_look_only_input_says_so() {
+    let server = ComputerUse::new(
+        Arc::new(MockCapture::new(sample_monitors())),
+        Arc::new(crate::NoInput),
+    );
+    let checks = server.run_checks();
+    let report = doctor::report(&checks);
+    assert_eq!(report["ok"], true);
+    assert_eq!(check(&report, "input")["status"], "ok");
+}
+
+#[tokio::test]
+async fn doctor_is_read_only_and_listed() {
+    let rig = rig().await;
+    let tools = rig.client.list_all_tools().await.unwrap();
+    let tool = tools.iter().find(|t| t.name == "doctor").expect("listed");
+    assert_eq!(
+        tool.annotations.as_ref().and_then(|a| a.read_only_hint),
+        Some(true)
+    );
+}

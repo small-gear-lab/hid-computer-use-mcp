@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use computer_use_core::{Capabilities, Error, InputBackend, KeyCombo, MouseButton, Point, Result};
+use computer_use_core::{
+    Capabilities, Check, Error, InputBackend, KeyCombo, MouseButton, Point, Result,
+};
 use serde_json::{json, Value};
 
 /// Key combinations that need a person's confirmation unless the configuration says otherwise:
@@ -357,6 +359,38 @@ impl SafeInput {
 impl InputBackend for SafeInput {
     fn capabilities(&self) -> Capabilities {
         self.inner.capabilities()
+    }
+
+    /// The backend's own checks, then the safeguards that can refuse everything right now.
+    fn checks(&self) -> Vec<Check> {
+        let mut checks = self.inner.checks();
+        if let Some(path) = &self.policy.stop_file {
+            checks.push(if path.exists() {
+                Check::fail(
+                    "safety.stop_file",
+                    format!(
+                        "the stop file {} exists: every operation is refused until it is removed",
+                        path.display()
+                    ),
+                )
+            } else {
+                Check::ok(
+                    "safety.stop_file",
+                    format!("not engaged ({} does not exist)", path.display()),
+                )
+            });
+        }
+        if !self.policy.allow_windows.is_empty() {
+            checks.push(match self.window_refusal() {
+                None => Check::ok(
+                    "safety.allow_windows",
+                    "the window that has the focus is allowed",
+                ),
+                // Nothing is sent while this holds, but it changes as soon as another window is focused.
+                Some(reason) => Check::warn("safety.allow_windows", reason),
+            });
+        }
+        checks
     }
 
     fn mouse_move(&self, to: Point) -> Result<()> {

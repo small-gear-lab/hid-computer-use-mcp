@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::geometry::{Point, Rect};
+use crate::health::Check;
 use crate::key::KeyCombo;
 use crate::monitor::{bounding_rect, Monitor};
 
@@ -97,4 +98,11 @@ pub trait InputBackend: Send + Sync {
     /// Presses a key combination such as `ctrl+c` (parsed by [`KeyCombo`]'s `FromStr`).
     fn key(&self, combo: &KeyCombo) -> Result<()>;
     fn type_text(&self, text: &str) -> Result<()>;
+
+    /// What this backend (and anything wrapped around it) can find out about itself without
+    /// sending any input, for the `doctor` tool: whether a device answers, whether a safeguard is
+    /// engaged. Empty by default.
+    fn checks(&self) -> Vec<Check> {
+        Vec::new()
+    }
 }

@@ -27,6 +27,7 @@ use serde::Deserialize;
 
 pub mod accessibility;
 pub mod config;
+mod doctor;
 pub mod foreground;
 pub mod ime;
 mod no_input;
@@ -680,6 +681,24 @@ impl ComputerUse {
         )
     }
 
+    /// Check that this setup works, without sending any input: the capture backend and its
+    /// monitors, what each input backend reaches (and whether the USB device answers, whether the
+    /// stop file is engaged, whether the focused window is allowed), and the helpers on the target
+    /// (IME, window list, UI tree). Returns `{"ok", "summary", "checks":[{"name","status","detail"}]}`
+    /// with `status` one of `ok`, `warn`, `fail` and `off` (not set up). Call it when something
+    /// does not work, before guessing why.
+    #[tool(annotations(read_only_hint = true))]
+    async fn doctor(&self) -> CallToolResult {
+        let this = self.clone();
+        finish(
+            blocking(move || {
+                let checks = this.run_checks();
+                Ok(text(doctor::report(&checks).to_string()))
+            })
+            .await,
+        )
+    }
+
     /// List the windows of the target machine: `id`, `pid`, `title`, executable `path`, window
     /// `class`, `bounds` (desktop pixels), `focused`, `minimized` and `elevated` (an administrator
     /// process; its UI cannot be read through `ui_tree`). Look here to see which windows exist and
@@ -1033,7 +1052,7 @@ impl ComputerUse {
 
     fn instructions(&self) -> String {
         let mut text =
-            "Take a `screenshot` first (`list_monitors` shows the monitors); `zoom` looks \
+            "If something does not work, call `doctor` before guessing why. Take a `screenshot` first (`list_monitors` shows the monitors); `zoom` looks \
                         closer at a region. Mouse coordinates are pixels of the latest screenshot \
                         or zoom."
                 .to_string();

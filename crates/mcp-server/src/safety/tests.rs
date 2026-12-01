@@ -704,3 +704,73 @@ fn rules_match_every_field_they_set() {
         "the file name must match whole"
     );
 }
+
+// ---- checks (the doctor tool) ------------------------------------------------------
+
+fn statuses(checks: &[Check]) -> Vec<(String, Health)> {
+    checks.iter().map(|c| (c.name.clone(), c.status)).collect()
+}
+
+use computer_use_core::Health;
+
+#[test]
+fn checks_report_the_stop_file_as_engaged_only_while_it_exists() {
+    let dir = tempfile::tempdir().unwrap();
+    let stop = dir.path().join("stop");
+    let r = rig(SafetyPolicy {
+        stop_file: Some(stop.clone()),
+        ..unlimited()
+    });
+    assert_eq!(
+        statuses(&r.safe.checks()),
+        [("safety.stop_file".to_string(), Health::Ok)]
+    );
+    std::fs::write(&stop, "").unwrap();
+    let checks = r.safe.checks();
+    assert_eq!(checks[0].status, Health::Fail);
+    assert!(checks[0].detail.contains("stop"), "{}", checks[0].detail);
+    std::fs::remove_file(&stop).unwrap();
+    assert_eq!(r.safe.checks()[0].status, Health::Ok);
+}
+
+#[test]
+fn checks_are_empty_without_a_stop_file_or_allowed_windows() {
+    assert!(rig(unlimited()).safe.checks().is_empty());
+}
+
+#[test]
+fn checks_tell_whether_the_focused_window_is_allowed_without_sending_anything() {
+    let source = FakeWindows::showing(Some(r"C:\Windows\notepad.exe"), "a.txt");
+    let r = windowed(notepad_only(), source.clone());
+    assert_eq!(
+        statuses(&r.safe.checks()),
+        [("safety.allow_windows".to_string(), Health::Ok)]
+    );
+    source.set(Ok(Some(Window {
+        exe: Some(r"C:\Bank\bank.exe".into()),
+        title: "Transfer".into(),
+    })));
+    let checks = r.safe.checks();
+    assert_eq!(checks[0].status, Health::Warn);
+    assert!(
+        checks[0].detail.contains("bank.exe"),
+        "{}",
+        checks[0].detail
+    );
+    // a window that cannot be determined is the same warning: input is refused now, and changes
+    source.set(Err(Error::Backend("no helper".into())));
+    assert_eq!(r.safe.checks()[0].status, Health::Warn);
+    assert!(r.mock.events().is_empty(), "a check never sends input");
+}
+
+#[test]
+fn allowed_windows_without_a_way_to_see_the_focus_warn_and_say_why() {
+    let r = rig(notepad_only());
+    let checks = r.safe.checks();
+    assert_eq!(checks[0].status, Health::Warn);
+    assert!(
+        checks[0].detail.contains("window_command"),
+        "{}",
+        checks[0].detail
+    );
+}

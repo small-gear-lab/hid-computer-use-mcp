@@ -98,6 +98,13 @@ Events have no `id`:
 
 The host refuses to send input while stopped, and unknown events are ignored.
 
+The `stop` event is sent once, when the button is pressed, and `ping` is answered during a stop, so a
+host that connects to a device that is **already stopped** is not told: it finds out when a command is
+refused with `stopped`. The host's `doctor` tool asks without any effect by sending a `mouse_move_rel`
+of `0, 0`: the stop gate refuses it like any movement, and when the gate is open it sends no report
+(the firmware's loop does not run for nothing to move). A `stopped` field in the `hello` answer would
+make this unnecessary; it is not part of the protocol yet.
+
 ## Safety behaviour
 
 - When the serial port is closed or the host disappears, the device releases every key and

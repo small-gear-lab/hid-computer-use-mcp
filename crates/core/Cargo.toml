@@ -9,3 +9,6 @@ description = "Backend traits, geometry and coordinate conversion for the HID co
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2.0.21"
+
+[dev-dependencies]
+serde_json = "1"

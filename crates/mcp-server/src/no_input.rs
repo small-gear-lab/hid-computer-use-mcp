@@ -1,6 +1,6 @@
 use computer_use_core::{
-    Capabilities, Error, InputBackend, KeyCombo, MonitorReach, MouseButton, Point, PointerKind,
-    Result,
+    Capabilities, Check, Error, InputBackend, KeyCombo, MonitorReach, MouseButton, Point,
+    PointerKind, Result,
 };
 
 /// Capture-only mode: reaches no monitor and refuses every operation.
@@ -40,5 +40,11 @@ impl InputBackend for NoInput {
     }
     fn type_text(&self, _: &str) -> Result<()> {
         unsupported()
+    }
+    fn checks(&self) -> Vec<Check> {
+        vec![Check::ok(
+            "input",
+            "look-only: every input operation is refused",
+        )]
     }
 }
