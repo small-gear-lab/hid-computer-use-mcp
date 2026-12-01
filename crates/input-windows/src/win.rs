@@ -260,7 +260,7 @@ fn class_name(window: HWND) -> String {
     String::from_utf16_lossy(&buffer[..len])
 }
 
-fn process_path(pid: u32) -> Option<String> {
+pub fn process_path(pid: u32) -> Option<String> {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if handle.is_null() {
@@ -277,7 +277,7 @@ fn process_path(pid: u32) -> Option<String> {
 /// Whether a process runs with administrator rights: `Some(true)` or `Some(false)`, `None` when that
 /// cannot be told. A token that cannot be opened because access is denied counts as elevated: only a
 /// process with higher rights than this one (or another user's) keeps its token from being read.
-fn process_elevation(pid: u32) -> Option<bool> {
+pub fn process_elevation(pid: u32) -> Option<bool> {
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if process.is_null() {

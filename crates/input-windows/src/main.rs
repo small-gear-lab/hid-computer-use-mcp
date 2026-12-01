@@ -12,6 +12,9 @@
 #[cfg(windows)]
 mod indicator;
 mod plan;
+mod tree;
+#[cfg(windows)]
+mod uia;
 #[cfg(windows)]
 mod win;
 
@@ -87,6 +90,18 @@ enum Command {
     /// Print whether the IME of the window that has the keyboard focus is on, as JSON
     /// (`{"open":true,"conversion":9}`), or `null` when that cannot be read.
     Ime,
+    /// Print the UI tree (UI Automation) of the application that has the focus, or of the
+    /// top-level window that `--app` names, as JSON for the server's accessibility backend:
+    /// `{"nodes":[{"index":0,"role":"window","name":"...","bounds":{...}}],"truncated":false}`.
+    /// Bounds are virtual-desktop pixels. An elevated window cannot be read and is an error.
+    Tree {
+        /// Title or executable name of the window to read (case-insensitive substring).
+        #[arg(long)]
+        app: Option<String>,
+        /// Stop after this many nodes and mark the tree truncated.
+        #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u32).range(1..=2000))]
+        max_nodes: u32,
+    },
 }
 
 fn main() -> ExitCode {
@@ -115,7 +130,9 @@ fn events_for(command: Command, desktop: &Rect) -> Result<Option<Vec<plan::Event
         Command::Scroll { dx, dy } => plan::scroll(dx, dy),
         Command::Key { combo } => plan::key(&combo)?,
         Command::Type { text } => plan::text(&text),
-        Command::Cursor | Command::Foreground | Command::Ime => return Ok(None),
+        Command::Cursor | Command::Foreground | Command::Ime | Command::Tree { .. } => {
+            return Ok(None)
+        }
     }))
 }
 
@@ -129,6 +146,12 @@ enum Kind {
 #[cfg(windows)]
 fn run(command: Command) -> Result<(), String> {
     win::init();
+    if let Command::Tree { app, max_nodes } = &command {
+        let tree = uia::read(app.as_deref(), *max_nodes as usize)?;
+        let json = serde_json::to_string(&tree).map_err(|e| e.to_string())?;
+        println!("{json}");
+        return Ok(());
+    }
     let command_kind = match command {
         Command::Foreground => Kind::Foreground,
         Command::Ime => Kind::Ime,
@@ -217,13 +240,35 @@ mod tests {
 
     #[test]
     fn the_readers_only_read() {
-        for reader in ["cursor", "foreground", "ime"] {
+        for reader in ["cursor", "foreground", "ime", "tree"] {
             let args = Args::try_parse_from(["input", reader]).unwrap();
             assert!(
                 events_for(args.command, &DESKTOP).unwrap().is_none(),
                 "{reader}"
             );
         }
+    }
+
+    #[test]
+    fn tree_options() {
+        let parsed = |args: &[&str]| {
+            Args::try_parse_from(std::iter::once("input").chain(args.iter().copied()))
+        };
+        let Command::Tree { app, max_nodes } = parsed(&["tree"]).unwrap().command else {
+            panic!("not a tree command")
+        };
+        assert_eq!((app, max_nodes), (None, 300));
+        // the server appends exactly these arguments to the configured command
+        let Command::Tree { app, max_nodes } =
+            parsed(&["tree", "--app", "Notepad", "--max-nodes", "50"])
+                .unwrap()
+                .command
+        else {
+            panic!("not a tree command")
+        };
+        assert_eq!((app.as_deref(), max_nodes), (Some("Notepad"), 50));
+        assert!(parsed(&["tree", "--max-nodes", "0"]).is_err());
+        assert!(parsed(&["tree", "--max-nodes", "2001"]).is_err());
     }
 
     #[test]

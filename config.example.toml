@@ -18,6 +18,13 @@ max_long_edge = 1568
 # answers that it cannot be read.
 # ime_command = ["/mnt/c/tools/input.exe", "ime"]
 
+# What the `ui_tree` tool runs to read the UI tree of the target as JSON (the accessibility
+# backend; also what `click` with `element_index` refers to). The server appends
+# `[--app NAME] --max-nodes N`. There is no default: not set, the tool answers that it cannot be
+# read. On Windows the helper is `input.exe tree` (UI Automation; written, not yet run on a real
+# session, #34).
+# accessibility_command = ["/mnt/c/tools/input.exe", "tree"]
+
 [profiles.windows-from-wsl.capture]
 backend = "command"
 # `{monitor}` is replaced by the monitor index.

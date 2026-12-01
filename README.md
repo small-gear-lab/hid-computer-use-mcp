@@ -20,8 +20,9 @@ small USB device that shows up to it as an ordinary keyboard and mouse.
 | `list_monitors` | Monitors with position and size in desktop pixels, scale factor, primary flag |
 | `screenshot` | One monitor as a PNG, downscaled (long edge 1568 by default), with metadata |
 | `zoom` | A region of the latest screenshot, captured again and cropped at full resolution |
-| `mouse_move`, `click`, `drag`, `scroll` | Pointer operations at positions in the latest screenshot |
+| `mouse_move`, `click`, `drag`, `scroll` | Pointer operations at positions in the latest screenshot; `click` also takes an `element_index` of the latest `ui_tree` |
 | `type_text`, `key` | Type text; press `enter`, `ctrl+c`, `alt+f4`, `meta+d`, ... |
+| `ui_tree` | The UI tree of the focused application (or `app`) from the accessibility API: roles, names, states, actions and positions, with a `snapshot_id`; filter with `query` / `role` (needs an `accessibility_command`, see below) |
 | `ime_state` | Whether the focused window's IME is on, off or unknown (read on the target; Windows with the `sendinput` helper, or an `ime_command`) |
 | `wait` | Wait up to 30 s for the screen to settle |
 
@@ -41,11 +42,22 @@ input is refused, not misdirected, when the chosen input backend cannot reach th
 
 ## Backends
 
+Three pillars, each behind its own trait in `core`: **capture** (what the screen looks like),
+**accessibility** (what the UI says about itself) and **input** (how keys and the pointer get
+there, including the USB HID device). The accessibility backend only reads: an element's centre
+is clicked through the input backend, so every safeguard on input applies to it unchanged.
+
 | | Capture | Input |
 | --- | --- | --- |
 | Windows (also from WSL2) | `capture.exe` (command backend) | `input.exe`, `SendInput` (command backend) |
 | USB HID device | n/a (capture is separate) | `hid_serial`: the host side of the M5Stick (ESP32-S3) keyboard + mouse, protocol in [docs/protocol.md](docs/protocol.md); the firmware is in `firmware/` and has been run on a unit |
 | Linux / GNOME | `capture-portal` (Screenshot portal) | `input-portal` (RemoteDesktop portal); both written, not yet run on a real GNOME session (#16, #29) |
+
+The accessibility backend is a helper command that prints the UI tree as JSON
+(`accessibility_command`, format in `crates/mcp-server/src/accessibility.rs`). The server side
+(`ui_tree`, `click` by `element_index`) is done and tested against a mock. The Windows helper
+(`input.exe tree`, UI Automation) is written and compiles, but **has not run on a real Windows
+session** ([#34](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/34)); there is no Linux helper yet.
 
 `SendInput` reaches every monitor but, like any injected input, not the UAC prompt, the sign-in
 screen or elevated windows. A real HID device reaches those and works on any operating system,
