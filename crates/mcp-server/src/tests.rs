@@ -1733,3 +1733,112 @@ async fn a_tree_that_cannot_be_read_after_the_action_is_reported_and_the_action_
     assert!(error.as_str().unwrap().contains("boom"), "{error}");
     assert!(!rig.input.events().is_empty(), "the click was sent");
 }
+
+// ---- list_windows -----------------------------------------------------------------------
+
+use crate::window_list::{WindowInfo, WindowLister};
+
+struct FakeWindows(Result<Vec<WindowInfo>, &'static str>);
+
+impl WindowLister for FakeWindows {
+    fn list(&self) -> computer_use_core::Result<Vec<WindowInfo>> {
+        self.0
+            .clone()
+            .map_err(|e| computer_use_core::Error::Backend(e.into()))
+    }
+}
+
+fn window(id: u64, title: &str, path: &str, focused: bool) -> WindowInfo {
+    WindowInfo {
+        id,
+        pid: id as u32,
+        title: title.into(),
+        path: Some(path.into()),
+        class: None,
+        bounds: None,
+        focused,
+        minimized: false,
+        elevated: None,
+    }
+}
+
+async fn rig_with_windows(windows: Result<Vec<WindowInfo>, &'static str>) -> Rig {
+    rig_with(MockInput::reaching_all(), |s| {
+        s.with_window_lister(Arc::new(FakeWindows(windows)))
+    })
+    .await
+}
+
+fn three_windows() -> Vec<WindowInfo> {
+    vec![
+        window(1, "Untitled - Notepad", r"C:\Windows\notepad.exe", true),
+        window(2, "Inbox - Mail", r"C:\Apps\mail.exe", false),
+        window(3, "Notes", r"C:\Apps\notes.exe", false),
+    ]
+}
+
+#[tokio::test]
+async fn list_windows_lists_filters_and_says_the_total() {
+    let rig = rig_with_windows(Ok(three_windows())).await;
+    let all: Value =
+        serde_json::from_str(&message(&rig.call("list_windows", json!({})).await)).unwrap();
+    assert_eq!(all["total"], 3);
+    assert_eq!(all["windows"].as_array().unwrap().len(), 3);
+    assert_eq!(all["windows"][0]["title"], "Untitled - Notepad");
+
+    let by_query: Value = serde_json::from_str(&message(
+        &rig.call("list_windows", json!({"query": "NOTE"})).await,
+    ))
+    .unwrap();
+    let titles: Vec<_> = by_query["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["title"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(titles, ["Untitled - Notepad", "Notes"]);
+    assert_eq!(by_query["total"], 3, "the total is before filtering");
+
+    let focused: Value = serde_json::from_str(&message(
+        &rig.call("list_windows", json!({"focused_only": true}))
+            .await,
+    ))
+    .unwrap();
+    assert_eq!(focused["windows"].as_array().unwrap().len(), 1);
+    assert_eq!(focused["windows"][0]["id"], 1);
+}
+
+#[tokio::test]
+async fn list_windows_failures_and_a_missing_source_are_errors_the_model_can_read() {
+    let failing = rig_with_windows(Err("the window list command failed: boom")).await;
+    let result = failing.call("list_windows", json!({})).await;
+    assert!(is_error(&result) && message(&result).contains("boom"));
+
+    let without = rig().await.call("list_windows", json!({})).await;
+    assert!(is_error(&without));
+    assert!(
+        message(&without).contains("window_list_command"),
+        "{}",
+        message(&without)
+    );
+}
+
+#[tokio::test]
+async fn list_windows_is_read_only_and_mentioned_only_when_it_can_be_read() {
+    let rig = rig_with_windows(Ok(vec![])).await;
+    let tools = rig.client.list_all_tools().await.unwrap();
+    let tool = tools
+        .iter()
+        .find(|t| t.name == "list_windows")
+        .expect("listed");
+    assert_eq!(
+        tool.annotations.as_ref().and_then(|a| a.read_only_hint),
+        Some(true)
+    );
+    assert!(rig.server.instructions_for_tests().contains("list_windows"));
+    assert!(!self::rig()
+        .await
+        .server
+        .instructions_for_tests()
+        .contains("list_windows"));
+}

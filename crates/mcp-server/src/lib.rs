@@ -32,6 +32,7 @@ pub mod ime;
 mod no_input;
 mod resize;
 pub mod safety;
+pub mod window_list;
 
 pub use no_input::NoInput;
 
@@ -59,6 +60,8 @@ pub struct ComputerUse {
     accessibility: Option<Arc<dyn AccessibilityBackend>>,
     /// The latest UI tree and its id: what `element_index` refers to.
     ui_snapshot: Arc<Mutex<Option<(u64, UiTree)>>>,
+    /// Where `list_windows` reads the windows from, when there is a way to.
+    windows: Option<Arc<dyn window_list::WindowLister>>,
     next_snapshot_id: Arc<AtomicU64>,
 }
 
@@ -184,6 +187,15 @@ pub struct ClickParams {
     pub count: Option<u8>,
     #[serde(flatten)]
     pub after: After,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ListWindowsParams {
+    /// Only windows whose title, executable file name or window class contains this
+    /// (case-insensitive).
+    pub query: Option<String>,
+    /// Only the window that has the keyboard focus. Defaults to false.
+    pub focused_only: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -338,8 +350,15 @@ impl ComputerUse {
             ime: None,
             accessibility: None,
             ui_snapshot: Arc::default(),
+            windows: None,
             next_snapshot_id: Arc::new(AtomicU64::new(1)),
         }
+    }
+
+    /// Gives `list_windows` a way to read the windows of the target machine.
+    pub fn with_window_lister(mut self, lister: Arc<dyn window_list::WindowLister>) -> Self {
+        self.windows = Some(lister);
+        self
     }
 
     /// Gives `ui_tree` (and `click` by `element_index`) a way to read the UI tree of the target.
@@ -656,6 +675,36 @@ impl ComputerUse {
                 let json = serde_json::to_string(&capture.monitors()?)
                     .map_err(|e| Error::Backend(e.to_string()))?;
                 Ok(text(json))
+            })
+            .await,
+        )
+    }
+
+    /// List the windows of the target machine: `id`, `pid`, `title`, executable `path`, window
+    /// `class`, `bounds` (desktop pixels), `focused`, `minimized` and `elevated` (an administrator
+    /// process; its UI cannot be read through `ui_tree`). Look here to see which windows exist and
+    /// which one has the focus, before you click: a screenshot does not say. The order is the
+    /// system's own, not necessarily front to back. An error means this setup has no way to read it.
+    #[tool(annotations(read_only_hint = true))]
+    async fn list_windows(&self, Parameters(p): Parameters<ListWindowsParams>) -> CallToolResult {
+        let Some(lister) = self.windows.clone() else {
+            return finish(Err(Error::Backend(
+                "this setup cannot list the windows (the profile has no window_list_command, and its input is not the sendinput helper)"
+                    .into(),
+            )));
+        };
+        finish(
+            blocking(move || {
+                let all = lister.list()?;
+                let total = all.len();
+                let shown: Vec<_> = all
+                    .into_iter()
+                    .filter(|w| !p.focused_only.unwrap_or(false) || w.focused)
+                    .filter(|w| p.query.as_deref().is_none_or(|q| w.matches(q)))
+                    .collect();
+                Ok(text(
+                    serde_json::json!({"total": total, "windows": shown}).to_string(),
+                ))
             })
             .await,
         )
@@ -996,6 +1045,9 @@ impl ComputerUse {
                  reach the UAC prompt or the sign-in screen); nothing switches by itself.",
                 names.join(", ")
             ));
+        }
+        if self.windows.is_some() {
+            text.push_str(" `list_windows` shows which windows exist and which one has the focus.");
         }
         if self.accessibility.is_some() {
             text.push_str(

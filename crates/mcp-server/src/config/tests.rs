@@ -575,3 +575,34 @@ fn an_empty_accessibility_command_is_a_build_error() {
     let error = profile.build().err().expect("an error");
     assert!(error.contains("accessibility_command"), "{error}");
 }
+
+#[test]
+fn list_windows_is_readable_with_the_sendinput_helper_or_a_window_list_command() {
+    let instructions = |toml: &str| {
+        let config = Config::parse(toml).unwrap();
+        let (_, profile) = config.profile(None).unwrap();
+        profile.build().unwrap().instructions_for_tests()
+    };
+    let sendinput = r#"
+[profiles.p.capture]
+backend = "command"
+command = ["cap"]
+[profiles.p.input]
+backend = "sendinput"
+command = ["/x/input.exe"]
+"#;
+    assert!(instructions(sendinput).contains("list_windows"));
+    assert!(!instructions(ONE).contains("list_windows"));
+    let told =
+        format!("[profiles.only]\nwindow_list_command = [\"/x/input.exe\", \"windows\"]\n{ONE}");
+    assert!(instructions(&told).contains("list_windows"));
+}
+
+#[test]
+fn an_empty_window_list_command_is_a_build_error() {
+    let bad = format!("[profiles.only]\nwindow_list_command = []\n{ONE}");
+    let config = Config::parse(&bad).unwrap();
+    let (_, profile) = config.profile(None).unwrap();
+    let error = profile.build().err().expect("an error");
+    assert!(error.contains("window_list_command"), "{error}");
+}

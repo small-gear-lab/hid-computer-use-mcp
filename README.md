@@ -22,6 +22,7 @@ small USB device that shows up to it as an ordinary keyboard and mouse.
 | `zoom` | A region of the latest screenshot, captured again and cropped at full resolution |
 | `mouse_move`, `click`, `drag`, `scroll` | Pointer operations at positions in the latest screenshot; `click` also takes an `element_index` of the latest `ui_tree` |
 | `type_text`, `key` | Type text; press `enter`, `ctrl+c`, `alt+f4`, `meta+d`, ... |
+| `list_windows` | The windows of the target machine: title, executable, class, position, which one has the focus, whether it is minimized or elevated (read on the target; Windows with the `sendinput` helper, or a `window_list_command`) |
 | `ui_tree` | The UI tree of the focused application (or `app`) from the accessibility API: roles, names, states, actions and positions, with a `snapshot_id`; filter with `query` / `role` (needs an `accessibility_command`, see below) |
 | `ime_state` | Whether the focused window's IME is on, off or unknown (read on the target; Windows with the `sendinput` helper, or an `ime_command`) |
 | `wait` | Wait up to 30 s for the screen to settle |

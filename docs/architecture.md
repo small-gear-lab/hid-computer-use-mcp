@@ -125,7 +125,8 @@ kept, and a request that failed is never repeated.
 ### Reading the target's state
 
 Some things the model needs to know cannot be had from the input device, which is only a keyboard:
-the **focused window** (for `allow_windows`) and the **IME state** (`ime_state`). Both are read on the
+the **focused window** (for `allow_windows`), the **list of windows** (`list_windows`, `input.exe windows`)
+and the **IME state** (`ime_state`). Both are read on the
 target by a helper command that prints JSON (`input.exe foreground`, `input.exe ime` on Windows;
 `CommandWindows`, `CommandIme` in `mcp-server`). With a `sendinput` input the commands default to
 that helper; with the USB device as the input the profile names them (`window_command`,
