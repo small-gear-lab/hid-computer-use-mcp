@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """Checks that a11y-atspi puts an element where it really is on the desktop (GNOME, with the test window).
 
-usage: a11y_check.py A11Y_ATSPI INPUT_PORTAL CAPTURE_PORTAL LOGDIR
+usage: a11y_check.py A11Y_ATSPI INPUT_PORTAL CAPTURE_PORTAL LOGDIR [--shell]
+
+--shell  the GNOME Shell extension window-locator is running and allows A11Y_ATSPI (see
+         scripts/gnome-shell-extension/install.sh): a Wayland window is then expected to come back WITH a
+         position, which is checked with the pointer like an X11 one. Without it, a Wayland window must come
+         back with no position.
 
 For each kind of window (Wayland or X11 through XWayland; full screen or an ordinary window) it opens the test
 window (probe_window.py), reads its tree with a11y-atspi, and, when the label has a position, moves the pointer to
 the middle of the label through input-portal and compares where the *window itself* says the pointer arrived
 with the middle of the window. A position that is wrong shows up as a distance. A Wayland window must come back
-with no position at all (nothing tells where it is), which is the safe answer, and nothing is moved for it.
+with no position at all (nothing tells where it is), which is the safe answer, and nothing is moved for it
+(unless --shell: then it is checked like the X11 ones).
 
 It only moves the pointer: no click, no key. The first run of input-portal may show the RemoteDesktop dialog.
 """
@@ -19,6 +25,7 @@ import sys
 import time
 
 A11Y, INPUT, CAPTURE, LOGDIR = sys.argv[1:5]
+SHELL = "--shell" in sys.argv[5:]
 PROBE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "probe_window.py")
 LOG = os.path.join(LOGDIR, "a11y-check.log")
 
@@ -132,8 +139,8 @@ def main():
     for name, env, monitor, expect in (
         ("x11 full screen", {"GDK_BACKEND": "x11"}, at, True),
         ("x11 ordinary window", {"GDK_BACKEND": "x11", "PROBE_WINDOWED": "800x500"}, at, True),
-        ("wayland full screen", {"GDK_BACKEND": "wayland"}, target["name"], False),
-        ("wayland ordinary window", {"GDK_BACKEND": "wayland", "PROBE_WINDOWED": "800x500"}, target["name"], False),
+        ("wayland full screen", {"GDK_BACKEND": "wayland"}, target["name"], SHELL),
+        ("wayland ordinary window", {"GDK_BACKEND": "wayland", "PROBE_WINDOWED": "800x500"}, target["name"], SHELL),
     ):
         results.append(run_case(name, env, monitor, expect, helper))
         time.sleep(1.0)

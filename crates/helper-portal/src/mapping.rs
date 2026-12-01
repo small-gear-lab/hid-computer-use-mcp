@@ -131,6 +131,49 @@ pub fn picture_rect(monitor: &Monitor, factor: f64, origin: Point) -> Rect {
     }
 }
 
+/// A window's client rectangle as the compositor says it, in logical pixels, turned into the desktop pixel of
+/// its top-left corner and the scale of the monitor it is on (which the window's own logical pixels, and
+/// everything inside it, are multiplied by to get desktop pixels).
+///
+/// The monitor is the one that holds the **middle** of the rectangle, so a window pushed partly off its monitor
+/// still belongs to one. A monitor sits at its logical position times the largest scale (`display::layout`), and
+/// a point `d` logical pixels into it is `d` times the monitor's own scale pixels into its rectangle.
+/// `None` when the middle is on no monitor.
+pub fn logical_origin_to_desktop(
+    monitors: &[Monitor],
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Option<(Point, f64)> {
+    let factor = picture_scale(monitors);
+    let cx = f64::from(x) + f64::from(width.max(0)) / 2.0;
+    let cy = f64::from(y) + f64::from(height.max(0)) / 2.0;
+    monitors.iter().find_map(|m| {
+        let scale = if m.scale_factor > 0.0 {
+            m.scale_factor
+        } else {
+            1.0
+        };
+        let (x0, y0) = (f64::from(m.rect.x) / factor, f64::from(m.rect.y) / factor);
+        let (w, h) = (
+            f64::from(m.rect.width) / scale,
+            f64::from(m.rect.height) / scale,
+        );
+        if cx >= x0 && cx < x0 + w && cy >= y0 && cy < y0 + h {
+            Some((
+                Point {
+                    x: (f64::from(m.rect.x) + (f64::from(x) - x0) * scale).round() as i32,
+                    y: (f64::from(m.rect.y) + (f64::from(y) - y0) * scale).round() as i32,
+                },
+                scale,
+            ))
+        } else {
+            None
+        }
+    })
+}
+
 /// What the Screenshot portal's picture should be: its origin, its size (the bounding box of every
 /// monitor's region) and the scale it is drawn at.
 pub fn picture_layout(monitors: &[Monitor]) -> Option<(Point, u32, u32, f64)> {
@@ -331,5 +374,51 @@ mod tests {
         // a monitor that reports no scale counts as 1 rather than dividing by zero
         let r = picture_rect(&scaled(0, 0, 0, 200, 100, 0.0), 1.0, Point { x: 0, y: 0 });
         assert_eq!((r.width, r.height), (200, 100));
+    }
+
+    #[test]
+    fn a_logical_window_origin_is_a_desktop_pixel_at_one_scale() {
+        // this machine's layout at scale 1: logical and desktop pixels are the same
+        let monitors = [
+            scaled(0, 0, 18, 1080, 1920, 1.0),
+            scaled(1, 1080, 289, 1920, 1080, 1.0),
+            scaled(2, 1080, 1369, 1920, 1080, 1.0),
+        ];
+        let (p, scale) = logical_origin_to_desktop(&monitors, 1640, 614, 800, 500).unwrap();
+        assert_eq!((p, scale), (Point { x: 1640, y: 614 }, 1.0));
+        // a window on the rotated monitor on the left
+        let (p, _) = logical_origin_to_desktop(&monitors, 100, 200, 400, 300).unwrap();
+        assert_eq!(p, Point { x: 100, y: 200 });
+    }
+
+    #[test]
+    fn with_a_fractional_scale_a_window_is_placed_by_its_own_monitors_scale() {
+        // measured layout with HDMI-1 at 1.25: logical positions (1080, 505) and (1080, 1369), model positions
+        // x1.25 (the largest scale): (1350, 631) and (1350, 1711)
+        let monitors = [
+            scaled(1, 1350, 631, 1920, 1080, 1.25),
+            scaled(2, 1350, 1711, 1920, 1080, 1.0),
+        ];
+        // 20 logical px right of and 15 below the corner of the 1.25 monitor: 25 and 18.75 desktop px
+        let (p, scale) = logical_origin_to_desktop(&monitors, 1100, 520, 400, 300).unwrap();
+        assert_eq!((p, scale), (Point { x: 1375, y: 650 }, 1.25));
+        // on the monitor at 1.0: the same distances are 20 and 31 desktop px
+        let (p, scale) = logical_origin_to_desktop(&monitors, 1100, 1400, 400, 300).unwrap();
+        assert_eq!((p, scale), (Point { x: 1370, y: 1742 }, 1.0));
+    }
+
+    #[test]
+    fn a_window_pushed_partly_off_its_monitor_still_belongs_to_it() {
+        let monitors = [scaled(1, 1080, 289, 1920, 1080, 1.0)];
+        // its corner is 100 px left of the monitor, its middle is inside
+        let (p, _) = logical_origin_to_desktop(&monitors, 980, 300, 800, 400).unwrap();
+        assert_eq!(p, Point { x: 980, y: 300 });
+    }
+
+    #[test]
+    fn a_window_whose_middle_is_on_no_monitor_has_no_desktop_position() {
+        let monitors = [scaled(1, 1080, 289, 1920, 1080, 1.0)];
+        assert!(logical_origin_to_desktop(&monitors, 5000, 5000, 100, 100).is_none());
+        assert!(logical_origin_to_desktop(&[], 0, 0, 10, 10).is_none());
     }
 }

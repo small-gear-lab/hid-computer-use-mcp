@@ -19,9 +19,10 @@ use zbus::fdo::DBusProxy;
 use zbus::names::BusName;
 
 use crate::geometry::{
-    desktop_bounds, window_origin, Extents, Origin, Placement, WindowFacts, X11Window,
+    desktop_bounds, window_origin, Extents, Origin, Placement, Shell, WindowFacts, X11Window,
 };
 use crate::names;
+use crate::shell::{self, Locate};
 use crate::tree::{Builder, MAX_DEPTH, WALK_BUDGET_SECS};
 
 /// One read of one object. A call that takes longer is given up on, so one stuck application cannot hold the
@@ -208,6 +209,52 @@ fn x11_windows() -> Vec<X11Window> {
     found
 }
 
+/// What the GNOME Shell extension says about this window, as far as it can be turned into a desktop position.
+/// Anything but a position is not an error: the tree is still read, without positions, for a reason the root says.
+async fn shell_answer(pid: Option<u32>, title: &str) -> Shell {
+    let Some(pid) = pid else {
+        return Shell::Absent;
+    };
+    let Ok(connection) = zbus::Connection::session().await else {
+        return Shell::Absent;
+    };
+    match shell::locate(&connection, pid, title).await {
+        Locate::NotAllowed => Shell::NotAllowed,
+        Locate::ConsentPending => Shell::ConsentPending,
+        Locate::Absent => Shell::Absent,
+        Locate::NoWindow(detail) => {
+            eprintln!("a11y-atspi: window-locator did not place the window ({detail})");
+            Shell::Absent
+        }
+        Locate::Failed(why) => {
+            eprintln!("a11y-atspi: window-locator: {why}");
+            Shell::Absent
+        }
+        Locate::Found {
+            x,
+            y,
+            width,
+            height,
+        } => match helper_portal::mutter::monitors().await {
+            Ok(monitors) => {
+                match helper_portal::mapping::logical_origin_to_desktop(
+                    &monitors, x, y, width, height,
+                ) {
+                    Some((point, scale)) => Shell::Origin { point, scale },
+                    None => {
+                        eprintln!("a11y-atspi: the window's middle is on no monitor");
+                        Shell::Absent
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("a11y-atspi: cannot read the monitor layout: {e}");
+                Shell::Absent
+            }
+        },
+    }
+}
+
 /// What one object said about itself.
 struct Read {
     node: UiNode,
@@ -353,7 +400,7 @@ pub async fn read(app: Option<&str>, max_nodes: usize) -> Result<UiTree, String>
     // where the window is on the desktop, if anything can tell (the X server for an X11 window)
     let placement = Placement {
         x11_windows: x11_windows(),
-        shell_origin: None,
+        shell: shell_answer(window.pid, &window.window_name).await,
     };
     let origin = window_origin(
         &WindowFacts {

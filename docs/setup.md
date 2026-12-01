@@ -317,4 +317,50 @@ What a real run showed (Ubuntu 26.04, GNOME 50.1, Wayland):
 - Chrome's tree can be just the window until Chrome turns its own accessibility on (it did, with accessibility just
   enabled); restarting it, or `--force-renderer-accessibility`, fills it in.
 
+### Positions for Wayland windows: the GNOME Shell extension (`window-locator`)
+
+A native Wayland window has no position for AT-SPI (above), and the Shell is the one process that knows where it is.
+`gnome-shell-extension/window-locator@small-gear-lab.com` is a small extension that tells **the programs you allow** where a
+window is, and `a11y-atspi` asks it. **It is off until you turn it on**, and it answers nobody else.
+
+```sh
+scripts/gnome-shell-extension/install.sh        # copies it to ~/.local/share/gnome-shell/extensions
+# log out and in once (Wayland reads a new extension at start), then
+gnome-extensions enable window-locator@small-gear-lab.com
+a11y-atspi allow                                  # a dialog in the Shell names the program and the hash of its file
+```
+
+What it does and does not do:
+
+- **Who may ask.** The extension asks the bus which process is calling (`GetConnectionCredentials`), resolves its
+  executable and the SHA-256 of that file, and answers only an allowed one. The first call of an unknown program opens a
+  dialog in the Shell (*Allow this exact build* / *Allow this path (any build)* / *Deny*; no answer in a minute is a
+  *Deny*, and a *Deny* is not asked again for ten minutes). What is allowed is kept in
+  `~/.config/hid-computer-use-mcp/window-locator.json` (0600; it can be edited by hand for a machine nobody sits at).
+  An exact build stops being allowed when the file changes, so rebuilding asks again; *this path* does not.
+- **Where the window starts.** The position is the origin of the toolkit's own window coordinates. For a window that
+  draws its own frame (GTK) that is the visible window, the Shell's *frame* rectangle; Mutter's "client area" of such a
+  window is the whole buffer, **shadow included**, and used as the origin it put every element 14 and 12 pixels too far
+  up and left (measured with the pointer on a real session: the visible window was at (1640, 638) and the client area
+  said (1626, 626); the headless Shell's rectangles for the same kind of window were frame 240,126 800x500 and buffer
+  = client 226,114 828x529). So the extension takes the frame when the client area reaches beyond it, and the client
+  area (inside the frame) when the compositor draws the frame. Full screen is the same either way.
+- **What it tells.** `Locate(pid, title)` returns the position of **a window the caller already names** (it has the
+  process and the title from AT-SPI) and nothing about any other window: an allowed program does not learn the titles
+  of windows it did not ask about, and it is not shown any contents. The extension has no way to list windows yet.
+- **What it does not protect against.** A process of the same user that can write the allowed program's path or the
+  configuration file, or `ptrace` the program, can pass as it; the hash pin and a root-owned location make the first
+  harder and nothing here stops the second. It keeps *unrelated programs* from reading where windows are, which GNOME
+  hides from them on purpose; it does not stand against code that already runs as you. The process id of a caller
+  could in principle be reused by another process between the bus's answer and the check of its executable (the
+  check is repeated, so the gap is a few milliseconds).
+- **Trying it without touching your session.** `scripts/gnome-shell-extension/run-headless.sh COMMAND` runs the command in
+  a private session with a headless GNOME Shell that has the extension loaded (its own bus, a throw-away data and
+  configuration directory, in-memory settings; the real dconf is not written), and `check-locate.sh` is such a command.
+  On a real run it showed: the extension loads; `Ping` answers anyone; a program that is not allowed gets a dialog
+  and `ConsentPending`, then `NotAllowed` once the dialog times out, and the error names the caller's executable
+  (`/usr/bin/gdbus`); no configuration file is written unless someone allows; an allowed program is told the place of
+  the window, and the same program with a different file hash is not. The decisions are tested with
+  `gjs -m gnome-shell-extension/window-locator@small-gear-lab.com/test-policy.js`.
+
 Other Linux desktops are not covered (the helpers use GNOME's Mutter for the monitor layout).

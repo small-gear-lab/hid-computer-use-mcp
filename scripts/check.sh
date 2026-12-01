@@ -16,6 +16,16 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 step "cargo test (all features)"
 cargo test --workspace --all-features
 
+# The GNOME Shell extension's decisions (who is allowed, which window is meant) are plain JS, tested with gjs
+# where it is installed; CI does not have it. The extension itself is tried in a headless Shell by hand
+# (scripts/gnome-shell-extension/run-headless.sh).
+if command -v gjs >/dev/null 2>&1; then
+  step "gjs: gnome-shell-extension policy tests"
+  (cd gnome-shell-extension/window-locator@small-gear-lab.com && gjs -m test-policy.js)
+else
+  printf '\n==> skipped the extension policy tests (gjs not found)\n' >&2
+fi
+
 # Native Windows run, through PowerShell (pwsh 7 if present, else Windows PowerShell).
 # The repo must be reachable as a drive letter (WSL's \\wsl.localhost share mapped to Z:),
 # because cargo.exe does not work with a UNC working directory.

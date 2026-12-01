@@ -11,3 +11,5 @@ pub mod tree;
 
 #[cfg(target_os = "linux")]
 pub mod reader;
+#[cfg(target_os = "linux")]
+pub mod shell;
