@@ -734,6 +734,18 @@ fn checks_report_the_stop_file_as_engaged_only_while_it_exists() {
 }
 
 #[test]
+fn the_guard_passes_on_why_the_backend_cannot_be_used() {
+    // measured on the real session: without this the guard said nothing, and the model was told that a monitor was
+    // out of reach when the permission dialog had been cancelled
+    let why = "the session was not approved: Portal request was cancelled";
+    let mock = Arc::new(MockInput::reaching_all().unavailable(why));
+    let safe = SafeInput::new(mock, unlimited(), Arc::new(FakeClock::new())).unwrap();
+    assert_eq!(safe.unavailable().as_deref(), Some(why));
+    let usable = rig(unlimited());
+    assert_eq!(usable.safe.unavailable(), None);
+}
+
+#[test]
 fn checks_are_empty_without_a_stop_file_or_allowed_windows() {
     assert!(rig(unlimited()).safe.checks().is_empty());
 }

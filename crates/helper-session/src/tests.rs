@@ -214,6 +214,75 @@ fn without_a_helper_nothing_is_reachable() {
     assert!(err.to_string().contains("no such helper"), "{err}");
 }
 
+/// A helper whose `hello` is refused, as `input-portal` does when the person cancels the permission dialog.
+struct Declines;
+
+impl Handler for Declines {
+    fn start(&mut self) -> Result<Option<Capabilities>> {
+        Err(Error::Backend(
+            "the session was not approved: Portal request was cancelled".into(),
+        ))
+    }
+}
+
+struct DecliningPipes {
+    launches: Arc<AtomicUsize>,
+}
+
+impl Launcher for DecliningPipes {
+    fn launch(&self) -> Result<Connection> {
+        self.launches.fetch_add(1, Ordering::SeqCst);
+        let (requests_in, requests_out) = std::io::pipe().unwrap();
+        let (answers_in, answers_out) = std::io::pipe().unwrap();
+        thread::spawn(move || {
+            let _ = serve(BufReader::new(requests_in), answers_out, &mut Declines);
+        });
+        Ok(Connection {
+            writer: Box::new(requests_out),
+            events: spawn_reader(BufReader::new(answers_in)),
+            closer: None,
+        })
+    }
+}
+
+#[test]
+fn a_helper_whose_hello_was_refused_gives_that_reason_and_is_not_asked_at_every_call() {
+    // Measured on the real session: the person cancelled the dialog, and the model saw "cannot reach monitor 1" for
+    // the first call and "send hello first" for the next ones, never that the session was not approved.
+    let launches = Arc::new(AtomicUsize::new(0));
+    let input = SessionInput::with_launcher(Box::new(DecliningPipes {
+        launches: launches.clone(),
+    }));
+    assert!(input.unavailable().is_none(), "nothing has been tried yet");
+    let caps = input.capabilities();
+    assert!(caps.ensure_reach(&monitor(0)).is_err(), "fails closed");
+    let why = input.unavailable().expect("the reason is kept");
+    assert!(why.contains("was not approved"), "{why}");
+    // every later call says why, and none of them is the helper's "send hello first"
+    for _ in 0..3 {
+        let err = input
+            .mouse_move(Point { x: 1, y: 1 })
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("was not approved"), "{err}");
+        assert!(!err.contains("hello first"), "{err}");
+    }
+    let err = input.type_text("a").unwrap_err().to_string();
+    assert!(err.contains("not started again"), "{err}");
+    assert_eq!(
+        launches.load(Ordering::SeqCst),
+        1,
+        "a refused helper is left alone for a while, so that the dialog does not open at every call"
+    );
+}
+
+#[test]
+fn a_helper_that_never_failed_has_nothing_to_say() {
+    let (input, _) = input();
+    input.mouse_move(Point { x: 1, y: 1 }).unwrap();
+    assert!(input.unavailable().is_none());
+}
+
 #[test]
 fn a_refusal_from_the_helper_keeps_the_helper() {
     let (input, rig) = input();

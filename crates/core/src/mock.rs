@@ -214,6 +214,7 @@ pub enum InputEvent {
 pub struct MockInput {
     capabilities: Capabilities,
     events: Mutex<Vec<InputEvent>>,
+    unavailable: Option<String>,
 }
 
 impl MockInput {
@@ -221,7 +222,15 @@ impl MockInput {
         Self {
             capabilities,
             events: Mutex::new(Vec::new()),
+            unavailable: None,
         }
+    }
+
+    /// A backend that reaches nothing and says why (a declined permission, say).
+    pub fn unavailable(mut self, why: &str) -> Self {
+        self.capabilities.monitors = MonitorReach::Only(Vec::new());
+        self.unavailable = Some(why.to_string());
+        self
     }
 
     /// Reaches every monitor, absolute pointer.
@@ -249,6 +258,9 @@ impl MockInput {
 impl InputBackend for MockInput {
     fn capabilities(&self) -> Capabilities {
         self.capabilities.clone()
+    }
+    fn unavailable(&self) -> Option<String> {
+        self.unavailable.clone()
     }
     fn mouse_move(&self, to: Point) -> Result<()> {
         self.push(InputEvent::Move(to))

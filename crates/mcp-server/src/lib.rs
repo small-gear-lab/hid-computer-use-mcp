@@ -141,6 +141,18 @@ pub const MAX_SETTLE_MS: u32 = 10_000;
 /// The wait after an action when the UI tree is asked for (`include_tree`) and no `settle_ms` was given.
 pub const DEFAULT_TREE_SETTLE_MS: u32 = 100;
 
+/// Checks that the input backend reaches a monitor. A backend that cannot be used at all (a helper whose permission
+/// dialog was declined) gives that reason: "cannot reach monitor" would send the model looking at its monitors.
+fn reach(input: &dyn InputBackend, monitor: &computer_use_core::Monitor) -> Result<(), Error> {
+    input
+        .capabilities()
+        .ensure_reach(monitor)
+        .map_err(|e| match input.unavailable() {
+            Some(why) => Error::Backend(why),
+            None => e,
+        })
+}
+
 impl After {
     /// How long to wait after the action: `settle_ms` when given, else [`DEFAULT_TREE_SETTLE_MS`] if the UI tree is
     /// asked for, else nothing.
@@ -476,7 +488,7 @@ impl ComputerUse {
             .into_iter()
             .find(|m| m.index == meta.monitor)
             .ok_or(Error::MonitorNotFound(meta.monitor))?;
-        input.capabilities().ensure_reach(&monitor)?;
+        reach(input, &monitor)?;
         Ok(image_to_desktop(&meta, p))
     }
 
@@ -499,7 +511,7 @@ impl ComputerUse {
                     p.x, p.y
                 ))
             })?;
-        input.capabilities().ensure_reach(&monitor)
+        reach(input, &monitor)
     }
 
     /// The centre of an element of the latest `ui_tree`, in desktop pixels. Refuses a snapshot
