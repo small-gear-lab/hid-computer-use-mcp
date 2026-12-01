@@ -19,8 +19,8 @@ Left to do:
   2. gnome-extensions enable $uuid
   3. a11y-atspi allow        (a dialog appears in the Shell: it names the program and the hash of the file;
                               Allow build, Allow path, or Deny; tick the box there if the program should also
-                              list all windows, which `a11y-atspi windows` needs: `allow --list` ticks it
-                              beforehand)
+                              list all windows, which "a11y-atspi windows" needs; "a11y-atspi allow --list"
+                              ticks it beforehand)
 
 Off again: gnome-extensions disable $uuid   (the allowed programs stay in
 ~/.config/hid-computer-use-mcp/window-locator.json until you remove them).
