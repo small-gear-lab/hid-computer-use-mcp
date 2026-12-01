@@ -56,8 +56,15 @@ async fn pid_of(dbus: Option<&DBusProxy<'_>>, object: &ObjectRefOwned) -> Option
         .ok()
 }
 
+/// The application whose windows are the title bars Mutter draws around X11 windows (the buttons and the title
+/// of a window that has a server-side frame). It has a window named like the client's, so `--app` would find it
+/// before the window itself, and it has none of the client's elements.
+const X11_FRAMES_APP: &str = "mutter-x11-frames";
+
 /// The top-level windows of every application, in the order AT-SPI lists the applications. With `only_active`,
-/// it stops at the first window that has the focus.
+/// only the windows that are active **and showing**: a window that is minimized or off screen can keep saying it is
+/// active (a Chrome window did, with `minimized` and `offscreen` next to `active`), and it cannot have the focus,
+/// so reading it would put the model on the wrong application.
 async fn windows(
     conn: &AccessibilityConnection,
     dbus: Option<&DBusProxy<'_>>,
@@ -83,6 +90,9 @@ async fn windows(
             continue;
         };
         let app_name = call(app_proxy.name()).await.unwrap_or_default();
+        if app_name == X11_FRAMES_APP {
+            continue;
+        }
         let Some(children) = call(app_proxy.get_children()).await else {
             continue;
         };
@@ -109,7 +119,7 @@ async fn windows(
                     s.contains(atspi::State::Showing),
                 )
             });
-            if only_active && !active {
+            if only_active && !(active && showing) {
                 continue;
             }
             found.push(Window {
@@ -120,9 +130,6 @@ async fn windows(
                 active,
                 showing,
             });
-            if only_active {
-                return Ok(found);
-            }
         }
     }
     Ok(found)
