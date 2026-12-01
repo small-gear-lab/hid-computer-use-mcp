@@ -5,8 +5,8 @@
 //! file and offered next time, so later starts need no dialog (unless the monitors changed or the
 //! permission was withdrawn; the dialog then simply appears again). The pointer is moved with
 //! `NotifyPointerMotionAbsolute` relative to a monitor's stream, so the conversion is per monitor
-//! (`mapping.rs`). Unverified on a real session (issue #29): the direction of discrete scrolling,
-//! and whether every GNOME version honours the restore token.
+//! (`mapping.rs`). Checked on a real session (issue #29): the pointer, clicks, discrete scrolling and keys.
+//! Not known: whether every GNOME version honours the restore token.
 
 use std::path::PathBuf;
 use std::time::Duration;

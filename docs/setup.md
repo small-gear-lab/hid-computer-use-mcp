@@ -221,8 +221,8 @@ monitor that logs what it receives (`scripts/gnome-input-check/`):
 - All four monitors are reachable. The pointer lands exactly where aimed (0.00 logical pixels off, rotated
   monitors included); left, right, double and triple clicks arrive with the right button and count; discrete
   scrolling goes the right way (`dy` > 0 down, `dx` > 0 right, one event per notch); `type` and `key` arrive
-  (`a`, `b`, `Return`, `Ctrl`+`a`). Not yet checked with input: a monitor at a fractional scale (the arithmetic is
-  unit-tested; every monitor was at 1.0 for this run), and the Japanese keys.
+  (`a`, `b`, `Return`, `Ctrl`+`a`). This first run had every monitor at 1.0; a monitor at a fractional scale was
+  checked afterwards (the pointer notes below), and so were the Japanese keys.
 
 What the first real run of `capture-portal` showed:
 
@@ -231,7 +231,9 @@ What the first real run of `capture-portal` showed:
   an empty app id, `yes`), so later runs, in new processes, show no dialog and take about 0.8 s.
 - It returns **one picture of the whole desktop**, whose size is the desktop's physical size (4080x2449 here);
   the helper crops each monitor out of it, and all four came out at the right size (1080x1920 for the
-  rotated ones). Not yet checked, by eye: that each crop shows the monitor it was asked for.
+  rotated ones). That each crop shows the monitor it was asked for is checked without looking at the desktop:
+  `scripts/gnome-input-check/capture_colors.py` puts a window of one solid colour on every monitor and compares the
+  dominant colour and the shape (tall or wide) of each capture.
 - With **fractional scales** (one monitor at 1.25, the others at 1.0) the picture is the **logical layout
   drawn at the largest scale**: 4080x2449 logical became 5100x3061. A monitor at a smaller scale is enlarged
   in it (a 1920x1080 monitor at 1.0 takes 2400x1350), and the gaps between monitors are black (98 %
@@ -247,8 +249,8 @@ What the first real run of `capture-portal` showed:
   the Screenshot portal alone. Drawing the pointer into the stream (`--cursor embedded`) and moving it by a pixel
   (`--nudge`) did make a still monitor send a frame (4 of 4, the current picture, 0.1-0.2 s after the move), but
   only for the monitor the pointer is on, with the pointer in the picture, and it needs input rights. A resident
-  consumer that keeps the latest frame, with the portal as the fallback for a monitor that has sent none, could
-  make fractional scales fast; it is not built (issue #16).
+  consumer that keeps the latest frame, with the portal as the fallback for a monitor that has sent none, is
+  what `capture-portal --screencast` does (below, issue #67).
 - A monitor that is **rotated** shows its mode on its side. Mutter reports the mode (1920x1080) and a
   `transform` (1 = 90) separately, and the helper used to ignore the transform, which made the desktop look
   wider than the picture and every capture fail. The values are Mutter's own (`gdctl`): 0 normal, 1 = 90,

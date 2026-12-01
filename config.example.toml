@@ -120,7 +120,7 @@ timeout_secs = 2
 # A GNOME/Wayland desktop (Ubuntu), through resident helpers (docs/helper-session.md, docs/setup.md
 # section 7). `capture-portal` and `input-portal` are built from crates/helper-portal on Linux.
 # The first start of `input-portal` shows a permission dialog; approve it once.
-# NOT yet tried on a real GNOME session.
+# Both helpers have run on a real GNOME session (docs/setup.md section 7).
 [profiles.gnome]
 max_long_edge = 1568
 
