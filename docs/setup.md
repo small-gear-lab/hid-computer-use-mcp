@@ -404,6 +404,14 @@ What it does and does not do:
   logical size and the pointer landed 0.8 of the way (the middle of the monitor sent as 768 of 1536 landed at 614): up
   to 269 logical px off. It sends the physical offset into the monitor now, and all four monitors are 0.00 px off at
   125 %. Clicks, scrolling and keys were right all along.
+  **A limit remains** (Mutter, not the conversion): the portal refuses a position (`Invalid position`) beyond the width
+  of the widest stream in logical pixels, whatever the monitor. With HDMI-1 at 125 % and the monitors beside it at
+  100 % the widest is the 1920 of a monitor at 100 %, and the whole of HDMI-1 is reachable; with a second monitor at
+  125 % or 150 % (widest 1536) a monitor of 1920 physical pixels can be aimed at only up to x = 1535, and the right
+  fifth of it cannot (a refused move is an error; nothing lands elsewhere). Measured on two layouts, one with a gap
+  beside the smaller monitor and one without (both monitors 1536 x 864 logical, stacked): the same limit, so it is
+  not the gap. Ways round it: keep one monitor at 100 % and as wide as the others, or use the USB device with
+  `hid_space = "logical_desktop"`, which reached the whole of every monitor at 125 % and 150 % mixed.
 
 ### Using the USB device on this GNOME desktop itself
 
