@@ -40,7 +40,7 @@ monitor, and then sends an ordinary move and click through the input backend, so
 apply as to any click. A snapshot that a later `ui_tree` replaced, an element that is disabled or
 has no position, and a position outside every monitor are refused before anything is sent.
 An action can return the tree it leaves behind (`include_tree`, next to `return_screenshot`): it is
-read after `settle_ms`, replaces the latest snapshot like a `ui_tree` call, and is refused up front
+read after `settle_ms` (100 ms when `include_tree` is on and none is given), replaces the latest snapshot like a `ui_tree` call, and is refused up front
 when no tree can be read. A tree that fails to read after the action has happened comes back as
 `ui_tree_error` in its place, because the action cannot be undone and the call must not claim it failed.
 Acting through the platform's own actions (invoke, set value) would bypass the input backend, so

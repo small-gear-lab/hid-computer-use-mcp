@@ -32,7 +32,8 @@ small USB device that shows up to it as an ordinary keyboard and mouse.
 Every action tool (`mouse_move`, `click`, `drag`, `scroll`, `type_text`, `key`) can also hand back
 what the screen looks like afterwards in the same call: `return_screenshot` (a fresh screenshot) and,
 when the profile has an `accessibility_command`, `include_tree` (the UI tree, which becomes the latest
-snapshot, with `tree_max_nodes` to cap it). `settle_ms` waits first.
+snapshot, with `tree_max_nodes` to cap it). `settle_ms` waits first (100 ms by default with `include_tree`: an
+application has not updated its tree the instant after a change).
 
 Coordinates are always **pixels of the latest screenshot (or zoom)**. The screenshot metadata
 carries what is needed to map them back:
