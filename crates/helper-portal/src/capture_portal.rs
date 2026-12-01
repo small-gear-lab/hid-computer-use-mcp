@@ -2,10 +2,14 @@
 //!
 //! The portal is asked non-interactively. Once the app has been allowed it answers without a
 //! dialog, and returns a file with the whole desktop; the helper crops one monitor out of it.
-//! What size that file has on a multi-monitor, fractionally scaled desktop is not known until it
-//! is tried on a real GNOME session (issue #16, open point 1), so a picture whose size is not
-//! the desktop's physical size is refused with a message that says so, rather than cropped by
-//! guess.
+//! The picture is the logical layout drawn at the largest monitor scale (measured on a real session, issue
+//! #16: `mapping::picture_layout`), and the region of a monitor in it is brought back to the monitor's own
+//! physical size. A picture whose size is not the one that layout gives is refused with a message that says
+//! so, rather than cropped by guess.
+//!
+//! With `--screencast` (feature `screencast`, issue #67) a capture is answered from the latest frame of a
+//! resident ScreenCast stream when there is one of the monitor's size, which is faster (about 0.1 s) and not
+//! resampled; the Screenshot portal stays the fallback.
 
 use std::io::Cursor;
 use std::path::PathBuf;
