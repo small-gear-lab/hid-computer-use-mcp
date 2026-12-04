@@ -68,8 +68,11 @@ is clicked through the input backend, so every safeguard on input applies to it 
 The accessibility backend is a helper command that prints the UI tree as JSON
 (`accessibility_command`, format in `crates/mcp-server/src/accessibility.rs`). The server side
 (`ui_tree`, `click` by `element_index`) is done and tested against a mock. The Windows helper
-(`input.exe tree`, UI Automation) is written and compiles, but **has not run on a real Windows
-session** ([#34](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/34)). The Linux helper (`a11y-atspi`, AT-SPI) has
+(`input.exe tree`, UI Automation) has run on a real Windows session, with `ui_tree` and `click` by
+`element_index` through the USB device on a 100 % and a 125 % monitor
+([#34](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/34),
+[#39](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/39)); an elevated window, a password
+field and a browser-sized tree are not checked yet. The Linux helper (`a11y-atspi`, AT-SPI) has
 run on a real GNOME session: it gives an element a position only when it can know it: for an X11 window from the X server,
 and for a native Wayland window from a small GNOME Shell extension (`window-locator`) that tells the programs you
 allow where a window is ([docs/setup.md](docs/setup.md#the-ui-tree-on-gnome-at-spi)); without it a Wayland window's
