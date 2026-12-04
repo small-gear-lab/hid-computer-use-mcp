@@ -36,7 +36,8 @@ use windows_sys::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowLongW, GetWindowRect, IsIconic, IsWindowVisible, GWL_EXSTYLE,
+    EnumWindows, GetWindow, GetWindowLongW, GetWindowRect, IsIconic, IsWindowVisible, GWL_EXSTYLE,
+    GW_OWNER,
 };
 
 use crate::plan::Event;
@@ -268,7 +269,8 @@ pub struct TopLevel {
     pub title: String,
     pub path: Option<String>,
     pub class: String,
-    /// Where it is, in desktop pixels; `None` when neither rectangle could be read.
+    /// Where it is, in desktop pixels; `None` when neither rectangle could be read, and for a
+    /// minimized window (it is not anywhere on screen).
     pub bounds: Option<Rect>,
     pub focused: bool,
     pub minimized: bool,
@@ -292,10 +294,11 @@ fn window_title(window: HWND) -> String {
 }
 
 /// The window's rectangle in desktop pixels. The extended frame bounds are preferred (what is
-/// drawn, without the invisible resize border `GetWindowRect` includes); whether they are physical
-/// pixels for a DPI-aware process and exclude that border is not stated in the documentation, so
-/// this is unverified. `GetWindowRect` is the fallback.
-fn window_bounds(window: HWND) -> Option<Rect> {
+/// drawn, without the invisible resize border `GetWindowRect` includes); the documentation does not
+/// say whether they are physical pixels for a DPI-aware process or exclude that border, so this was
+/// checked on a real session (a 125 % monitor above and to the right of a 100 % one): they are
+/// physical pixels and lie on the visible frame. `GetWindowRect` is the fallback.
+pub fn window_bounds(window: HWND) -> Option<Rect> {
     unsafe {
         let mut rect = std::mem::zeroed::<windows_sys::Win32::Foundation::RECT>();
         let framed = DwmGetWindowAttribute(
@@ -342,26 +345,30 @@ pub fn top_level_windows() -> Vec<TopLevel> {
                 (&mut cloaked as *mut u32).cast(),
                 std::mem::size_of::<u32>() as u32,
             );
+            let class = class_name(window);
+            let owned = !GetWindow(window, GW_OWNER).is_null();
             let facts = Facts {
                 visible: IsWindowVisible(window) != 0,
                 cloaked: cloaked != 0,
                 ex_style: GetWindowLongW(window, GWL_EXSTYLE) as u32,
                 has_title: !title.is_empty(),
+                sub_surface: toplevel::is_wslg_sub_surface(&class, &title, owned),
             };
             if !toplevel::listed(facts) {
                 return None;
             }
             let mut pid = 0u32;
             GetWindowThreadProcessId(window, &mut pid);
+            let minimized = IsIconic(window) != 0;
             Some(TopLevel {
                 id: window as usize as u64,
                 pid,
                 title,
                 path: process_path(pid),
-                class: class_name(window),
-                bounds: window_bounds(window),
+                class,
+                bounds: toplevel::reported_bounds(minimized, window_bounds(window)),
                 focused: window == foreground,
-                minimized: IsIconic(window) != 0,
+                minimized,
                 elevated: process_elevation(pid),
             })
         })

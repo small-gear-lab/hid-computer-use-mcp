@@ -801,7 +801,8 @@ impl ComputerUse {
     }
 
     /// List the windows of the target machine: `id`, `pid`, `title`, executable `path`, window
-    /// `class`, `bounds` (desktop pixels), `focused`, `minimized` and `elevated` (an administrator
+    /// `class`, `bounds` (desktop pixels; none for a minimized window, which is nowhere on screen),
+    /// `focused`, `minimized` and `elevated` (an administrator
     /// process; its UI cannot be read through `ui_tree`). Look here to see which windows exist and
     /// which one has the focus, before you click: a screenshot does not say. The order is the
     /// system's own, not necessarily front to back. An error means this setup has no way to read it.

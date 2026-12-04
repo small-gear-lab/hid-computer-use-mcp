@@ -10,8 +10,9 @@
 //!   "focused":true,"minimized":false,"elevated":false}, ...]
 //! ```
 //!
-//! Only `id`, `pid` and `title` are required. Bounds are desktop pixels. The order is the helper's
-//! own and is not promised to be the z-order.
+//! Only `id`, `pid` and `title` are required. Bounds are desktop pixels, and a window that is not
+//! anywhere on screen (a minimized one) has none. The order is the helper's own and is not promised
+//! to be the z-order.
 
 use std::time::Duration;
 
