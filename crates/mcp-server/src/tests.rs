@@ -1598,6 +1598,56 @@ async fn click_on_an_element_respects_what_the_input_backend_reaches() {
 }
 
 #[tokio::test]
+async fn click_refuses_an_element_that_another_window_is_on_top_of() {
+    let (rig, a11y) = rig_with_tree(MockInput::reaching_all()).await;
+    // `covered` is what the Windows helper says when the window at the element's centre is not the
+    // element's own (measured: the text area of a Notepad window under a terminal)
+    let node = |index: u32, states: &[&str]| UiNode {
+        index,
+        parent: None,
+        depth: 0,
+        role: "push button".into(),
+        name: Some(format!("button {index}")),
+        description: None,
+        value: None,
+        states: states.iter().map(ToString::to_string).collect(),
+        actions: vec![],
+        bounds: Some(computer_use_core::Rect {
+            x: 800 + 100 * index as i32,
+            y: 600,
+            width: 50,
+            height: 30,
+        }),
+    };
+    a11y.set_tree(UiTree {
+        nodes: vec![node(0, &["covered"]), node(1, &[])],
+        truncated: false,
+    });
+    rig.call("ui_tree", json!({})).await;
+    let result = rig.call("click", json!({"element_index": 0})).await;
+    assert!(is_error(&result), "{}", message(&result));
+    let text = message(&result);
+    assert!(
+        text.contains("covered") && text.contains("another window"),
+        "{text}"
+    );
+    assert!(
+        rig.input.events().is_empty(),
+        "nothing is sent to a covered element"
+    );
+    // the element next to it is not covered and is clicked at its centre
+    let result = rig.call("click", json!({"element_index": 1})).await;
+    assert!(!is_error(&result), "{}", message(&result));
+    assert_eq!(
+        rig.input.events(),
+        vec![
+            InputEvent::Move(Point { x: 925, y: 615 }),
+            InputEvent::Click(MouseButton::Left, 1)
+        ]
+    );
+}
+
+#[tokio::test]
 async fn the_instructions_mention_ui_tree_only_when_it_can_be_read() {
     let without = rig().await.server.instructions_for_tests();
     assert!(!without.contains("ui_tree"), "{without}");

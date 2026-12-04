@@ -58,14 +58,25 @@ impl UiNode {
         })
     }
 
-    /// Whether the platform reports the element as disabled or not showing.
+    /// Whether the platform reports the element as disabled or not showing, or the helper found
+    /// another window on top of it (`covered`, see [`UiNode::is_covered`]).
     pub fn is_unavailable(&self) -> bool {
         self.states.iter().any(|s| {
             matches!(
                 s.to_ascii_lowercase().as_str(),
-                "disabled" | "offscreen" | "hidden"
+                "disabled" | "offscreen" | "hidden" | "covered"
             )
         })
+    }
+
+    /// The helper found that the window shown at the element's centre (where `click` clicks) is
+    /// another window than the element's own, so a click would go to that window. The accessibility
+    /// APIs do not say this themselves: `offscreen` only means "not on the screen", not "under
+    /// another window". Only the Windows helper (`input.exe tree`) sets it so far.
+    pub fn is_covered(&self) -> bool {
+        self.states
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case("covered"))
     }
 }
 

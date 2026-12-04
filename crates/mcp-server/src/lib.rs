@@ -575,6 +575,14 @@ impl ComputerUse {
                 tree.nodes.len()
             ))
         })?;
+        if node.is_covered() {
+            return Err(Error::InvalidArgument(format!(
+                "element {index} ({}) is covered: another window is on top of its centre, so a click \
+                 would land on that window. Bring the element's window to the front first (click a \
+                 part of it that shows), then call ui_tree again",
+                node.role
+            )));
+        }
         if node.is_unavailable() {
             return Err(Error::InvalidArgument(format!(
                 "element {index} ({}) is {}",
@@ -816,7 +824,8 @@ impl ComputerUse {
     /// names, states, actions and where each element is (desktop pixels). Returns a
     /// `snapshot_id` and the matching elements with an `index`; `click` takes that `element_index`
     /// (with the `snapshot_id`) and clicks the element's centre through the normal input backend.
-    /// `query` and `role` only filter what is shown; indices are those of the whole tree. A new
+    /// `query` and `role` only filter what is shown; indices are those of the whole tree. A state
+    /// `covered` means another window is on top of the element's centre: `click` refuses it. A new
     /// call replaces the previous snapshot. An error means this setup has no way to read it; then
     /// work from the screenshot.
     #[tool(annotations(read_only_hint = true))]
