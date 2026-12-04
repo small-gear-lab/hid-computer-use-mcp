@@ -80,17 +80,38 @@ pub fn rect_from_edges(left: i32, top: i32, right: i32, bottom: i32) -> Option<R
     })
 }
 
+/// The top-level windows the Windows shell itself owns: the taskbar (also on a second monitor), the
+/// desktop, and the window behind the desktop icons. They belong to `explorer.exe`, like every
+/// File Explorer window.
+pub fn is_shell_surface(class: &str) -> bool {
+    matches!(
+        class,
+        "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "Progman" | "WorkerW"
+    )
+}
+
 /// Whether a top-level window is the one `--app` asks for: its title or the file name of its
 /// executable contains the text, ignoring case.
-pub fn app_matches(needle: &str, title: &str, exe_path: Option<&str>) -> bool {
+///
+/// A shell surface (the taskbar, the desktop) is found by its title only. By the executable name
+/// `--app explorer` would stop at the taskbar, the first `explorer.exe` window in UI Automation's
+/// order, and never reach the File Explorer window a person means (measured on a real session:
+/// the tree it returned was the taskbar's 20 nodes).
+pub fn app_matches(needle: &str, title: &str, exe_path: Option<&str>, class: &str) -> bool {
     let needle = needle.to_lowercase();
     if needle.is_empty() {
+        return false;
+    }
+    if title.to_lowercase().contains(&needle) {
+        return true;
+    }
+    if is_shell_surface(class) {
         return false;
     }
     let exe_name = exe_path
         .and_then(|p| p.rsplit(['\\', '/']).next())
         .unwrap_or_default();
-    title.to_lowercase().contains(&needle) || exe_name.to_lowercase().contains(&needle)
+    exe_name.to_lowercase().contains(&needle)
 }
 
 /// At most [`MAX_TEXT_CHARS`] characters; an empty text is `None`.
@@ -230,18 +251,33 @@ mod tests {
     #[test]
     fn an_app_is_found_by_its_title_or_its_executable_name() {
         let exe = Some(r"C:\Windows\System32\notepad.exe");
-        assert!(app_matches("NOTE", "Untitled - Notepad", exe));
-        assert!(app_matches("notepad", "Something else", exe));
+        assert!(app_matches("NOTE", "Untitled - Notepad", exe, "Notepad"));
+        assert!(app_matches("notepad", "Something else", exe, "Notepad"));
         assert!(
-            !app_matches("System32", "Something else", exe),
+            !app_matches("System32", "Something else", exe, "Notepad"),
             "the directory is not the app"
         );
-        assert!(!app_matches("calc", "Untitled", exe));
+        assert!(!app_matches("calc", "Untitled", exe, "Notepad"));
         assert!(
-            !app_matches("", "Untitled", exe),
+            !app_matches("", "Untitled", exe, "Notepad"),
             "an empty name matches nothing"
         );
-        assert!(app_matches("x", "x", None));
+        assert!(app_matches("x", "x", None, "Notepad"));
+    }
+
+    #[test]
+    fn the_taskbar_is_not_the_explorer_window_but_is_still_found_by_its_title() {
+        let exe = Some(r"C:\Windows\explorer.exe");
+        // measured: `--app explorer` read the taskbar, because it is an explorer.exe window too
+        assert!(!app_matches("explorer", "", exe, "Shell_TrayWnd"));
+        assert!(!app_matches("explorer", "", exe, "Shell_SecondaryTrayWnd"));
+        assert!(!app_matches("explorer", "", exe, "Progman"));
+        assert!(!app_matches("explorer", "", exe, "WorkerW"));
+        // the File Explorer window of the same executable is found
+        assert!(app_matches("explorer", "Home", exe, "CabinetWClass"));
+        // a shell surface can still be asked for by what it is called
+        assert!(app_matches("taskbar", "Taskbar", exe, "Shell_TrayWnd"));
+        assert!(is_shell_surface("Progman") && !is_shell_surface("CabinetWClass"));
     }
 
     #[test]

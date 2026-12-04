@@ -94,7 +94,11 @@ impl Reader {
                 .CurrentProcessId()
                 .ok()
                 .and_then(|pid| win::process_path(pid as u32));
-            if tree::app_matches(name, &title, path.as_deref()) {
+            let class = window
+                .CurrentClassName()
+                .map(|c| c.to_string())
+                .unwrap_or_default();
+            if tree::app_matches(name, &title, path.as_deref(), &class) {
                 return Ok(window);
             }
             next = self.walker.GetNextSiblingElement(&window).ok();
@@ -102,6 +106,18 @@ impl Reader {
         Err(format!(
             "no top-level window matches {name:?} (by title or executable name)"
         ))
+    }
+
+    /// Where a top-level window is drawn, by its window handle: the same rectangle `input windows`
+    /// gives. UI Automation's bounding rectangle of the same window includes the invisible resize
+    /// border (measured: 7 px on the left, right and bottom of Notepad), so without this the two
+    /// tools would place one window differently. `None` for an element that has no window handle.
+    unsafe fn frame_bounds(element: &IUIAutomationElement) -> Option<computer_use_core::Rect> {
+        let raw = element.CurrentNativeWindowHandle().ok()?.0 as usize;
+        if raw == 0 {
+            return None;
+        }
+        win::window_bounds(raw as windows_sys::Win32::Foundation::HWND)
     }
 
     /// An elevated window cannot be read from a process that is not elevated (UIPI): say so rather
@@ -166,10 +182,19 @@ impl Reader {
             .CurrentName()
             .ok()
             .and_then(|n| tree::limit_text(&n.to_string()));
-        let bounds = element
-            .CurrentBoundingRectangle()
-            .ok()
-            .and_then(|r| tree::rect_from_edges(r.left, r.top, r.right, r.bottom));
+        // The window the tree starts at is placed as `input windows` places it (what is drawn); the
+        // elements below it use UI Automation's own rectangle.
+        let bounds = if depth == 0 {
+            Self::frame_bounds(element)
+        } else {
+            None
+        }
+        .or_else(|| {
+            element
+                .CurrentBoundingRectangle()
+                .ok()
+                .and_then(|r| tree::rect_from_edges(r.left, r.top, r.right, r.bottom))
+        });
 
         let mut states = Vec::new();
         if element.CurrentIsEnabled().is_ok_and(|b| !b.as_bool()) {
