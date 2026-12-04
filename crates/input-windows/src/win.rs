@@ -326,6 +326,35 @@ pub fn window_bounds(window: HWND) -> Option<Rect> {
     }
 }
 
+/// The top-level window that `window` belongs to (itself, when it is one already). `0` when it
+/// cannot be told.
+pub fn top_level_of(window: usize) -> usize {
+    unsafe { GetAncestor(window as HWND, GA_ROOT) as usize }
+}
+
+/// Whether the window shown at `point` (desktop pixels) belongs to another top-level window than
+/// `top_level`, that is, whether something else is on top of that point. `None` when nothing can
+/// be said (no window is found there).
+///
+/// `WindowFromPoint` does not return a hidden or disabled window, and it looks through a window
+/// that is transparent to the mouse; both are right here: what it names is what a click would hit.
+pub fn is_covered(point: Point, top_level: usize) -> Option<bool> {
+    unsafe {
+        let hit = WindowFromPoint(POINT {
+            x: point.x,
+            y: point.y,
+        });
+        if hit.is_null() {
+            return None;
+        }
+        let root = GetAncestor(hit, GA_ROOT);
+        if root.is_null() {
+            return None;
+        }
+        Some(root as usize != top_level)
+    }
+}
+
 /// The top-level windows a person would call windows, in the order `EnumWindows` gives them (the
 /// documentation does not say that this is the z-order).
 pub fn top_level_windows() -> Vec<TopLevel> {

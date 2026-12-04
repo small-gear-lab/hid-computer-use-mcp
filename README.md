@@ -72,7 +72,8 @@ The accessibility backend is a helper command that prints the UI tree as JSON
 `element_index` through the USB device on a 100 % and a 125 % monitor
 ([#34](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/34),
 [#39](https://github.com/small-gear-lab/hid-computer-use-mcp/issues/39)); an elevated window, a password
-field and a browser-sized tree are not checked yet. The Linux helper (`a11y-atspi`, AT-SPI) has
+field and a browser-sized tree are not checked yet. An element whose centre is under another window
+is marked `covered` (the accessibility API does not say so itself) and `click` refuses it. The Linux helper (`a11y-atspi`, AT-SPI) has
 run on a real GNOME session: it gives an element a position only when it can know it: for an X11 window from the X server,
 and for a native Wayland window from a small GNOME Shell extension (`window-locator`) that tells the programs you
 allow where a window is ([docs/setup.md](docs/setup.md#the-ui-tree-on-gnome-at-spi)); without it a Wayland window's

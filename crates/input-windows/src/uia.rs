@@ -13,9 +13,14 @@
 //!   so the value of such an element is never read.
 //! - The documentation does not say whether a missing child, sibling or pattern is `S_OK` with a
 //!   null pointer or an error; windows-rs turns a null pointer into an error, so both read as "none".
+//! - `IsOffscreen` says an element is not on the screen, not that another window is on top of it
+//!   (measured: the text area of a Notepad window under a terminal was not `offscreen`). So each
+//!   element whose centre is under a window other than the one being read gets the state `covered`
+//!   (`win::is_covered`), and `click` by element refuses it.
 //!
-//! Not run on a real Windows session yet: it compiles and is linted, nothing more.
+//! Run on a real Windows session (Notepad, Explorer, Settings, Calculator): see issues #34 and #39.
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use computer_use_core::{UiNode, UiTree};
@@ -38,6 +43,9 @@ struct Reader {
     uia: IUIAutomation,
     walker: IUIAutomationTreeWalker,
     deadline: Instant,
+    /// The top-level window being read (`0` until it is found, or when it has no window handle:
+    /// then nothing is marked `covered`).
+    top_level: Cell<usize>,
 }
 
 /// The tree of the foreground application, or of the top-level window that `app` names.
@@ -55,12 +63,20 @@ pub fn read(app: Option<&str>, max_nodes: usize) -> Result<UiTree, String> {
             uia,
             walker,
             deadline: Instant::now() + Duration::from_secs(tree::WALK_BUDGET_SECS),
+            top_level: Cell::new(0),
         };
         let root = match app {
             Some(name) => reader.find_window(name)?,
             None => reader.foreground_window()?,
         };
         reader.refuse_elevated(&root)?;
+        let handle = root
+            .CurrentNativeWindowHandle()
+            .map(|h| h.0 as usize)
+            .unwrap_or(0);
+        if handle != 0 {
+            reader.top_level.set(win::top_level_of(handle));
+        }
         let mut builder = Builder::new(max_nodes);
         reader.walk(&root, None, 0, &mut builder);
         Ok(builder.finish())
@@ -258,7 +274,7 @@ impl Reader {
                 .and_then(|v| tree::limit_text(&v.to_string()))
         };
 
-        UiNode {
+        let mut node = UiNode {
             index: 0, // set by the builder
             parent,
             depth,
@@ -276,6 +292,16 @@ impl Reader {
                 settable_value,
             }),
             bounds,
+        };
+        // Only an element that is on the screen and has a position can be under another window.
+        let top_level = self.top_level.get();
+        if top_level != 0 && !node.is_unavailable() {
+            if let Some(centre) = node.center() {
+                if win::is_covered(centre, top_level) == Some(true) {
+                    node.states.push("covered".to_string());
+                }
+            }
         }
+        node
     }
 }
