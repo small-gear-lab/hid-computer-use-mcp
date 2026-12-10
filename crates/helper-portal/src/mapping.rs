@@ -49,10 +49,14 @@ pub fn match_streams(
     let mut pairs = Vec::new();
     for (&i, stream) in by_position.iter().zip(sorted_streams) {
         let rect = monitors[i].rect;
-        let sx = rect.width as f64 / stream.width.max(1) as f64;
-        let sy = rect.height as f64 / stream.height.max(1) as f64;
-        let plausible = (1.0 - 1e-3..=4.0 + 1e-3).contains(&sx) && (sx - sy).abs() < 0.01;
-        if !plausible {
+        if is_rotated(rect, &stream) {
+            // COSMIC says the stream of a monitor turned by 90 degrees at its unturned size (1920x1080 for
+            // a 1080x1920 monitor). Where a position in such a stream lands has not been measured, and a
+            // guess would move the pointer to the wrong place, so the monitor is left out: the others
+            // stay usable, and `hello` reports only the monitors that are reachable.
+            continue;
+        }
+        if !plausible_scale(rect, stream.width, stream.height) {
             return Err(format!(
                 "monitor {} is {}x{} physical but its stream is {}x{} logical: not a usable scale",
                 monitors[i].index, rect.width, rect.height, stream.width, stream.height
@@ -62,6 +66,20 @@ pub fn match_streams(
     }
     pairs.sort_by_key(|(i, _)| *i);
     Ok(pairs)
+}
+
+/// Whether `plausible_scale` holds for the sizes as they are given.
+fn plausible_scale(rect: Rect, width: u32, height: u32) -> bool {
+    let sx = rect.width as f64 / width.max(1) as f64;
+    let sy = rect.height as f64 / height.max(1) as f64;
+    (1.0 - 1e-3..=4.0 + 1e-3).contains(&sx) && (sx - sy).abs() < 0.01
+}
+
+/// A monitor whose stream has the width and the height the other way round (the monitor is turned by 90 or
+/// 270 degrees): the sizes fit only when the stream is turned.
+fn is_rotated(rect: Rect, stream: &Stream) -> bool {
+    !plausible_scale(rect, stream.width, stream.height)
+        && plausible_scale(rect, stream.height, stream.width)
 }
 
 /// The monitor that contains `p` (physical desktop pixels).
@@ -170,6 +188,30 @@ mod tests {
             width,
             height,
         }
+    }
+
+    #[test]
+    fn a_monitor_turned_by_90_degrees_is_left_out_and_the_others_are_kept() {
+        // Measured on COSMIC: the portal says a 1080x1920 monitor (DVI-I-1, rotate90) has a 1920x1080 stream.
+        let monitors = [
+            monitor(0, 0, 0, 1080, 1920),
+            monitor(1, 1080, 330, 1920, 1080),
+        ];
+        let streams = [
+            stream(10, 0, 0, 1920, 1080),
+            stream(11, 1080, 330, 1920, 1080),
+        ];
+        let pairs = match_streams(&monitors, &streams).unwrap();
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0].0, 1);
+        assert_eq!(pairs[0].1.node_id, 11);
+    }
+
+    #[test]
+    fn a_size_that_fits_neither_way_is_still_an_error() {
+        let monitors = [monitor(0, 0, 0, 1000, 1000)];
+        let streams = [stream(1, 0, 0, 1920, 1080)];
+        assert!(match_streams(&monitors, &streams).is_err());
     }
 
     #[test]

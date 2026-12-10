@@ -67,17 +67,17 @@ fn windows() -> ExitCode {
         let windows = match shell::list(&connection).await {
             Listing::Windows(windows) => windows,
             Listing::Absent => {
-                return Err("the GNOME Shell extension window-locator is not running (see docs/setup.md)".to_string())
+                return Err("window-locator is not running: the GNOME Shell extension, or window-locator-cosmic on COSMIC (see docs/setup.md)".to_string())
             }
             Listing::NotAllowed => {
-                return Err("not allowed to list the windows: run `a11y-atspi allow --list` and answer the dialog in the Shell".to_string())
+                return Err("not allowed to list the windows: run `a11y-atspi allow --list` and answer the dialog in the Shell (on COSMIC there is no dialog: `window-locator-cosmic allow PATH --list`)".to_string())
             }
             Listing::ConsentPending => {
                 return Err("waiting for the dialog in the Shell: answer it, then ask again".to_string())
             }
             Listing::Failed(why) => return Err(why),
         };
-        let monitors = helper_portal::mutter::monitors()
+        let monitors = helper_portal::desktop::monitors()
             .await
             .map_err(|e| format!("cannot read the monitor layout: {e}"))?;
         Ok(a11y_atspi::windows::to_output(

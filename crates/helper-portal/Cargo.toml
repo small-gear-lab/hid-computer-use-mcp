@@ -31,3 +31,6 @@ ashpd = { version = "0.14", default-features = false, features = ["tokio", "scre
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 pipewire = { version = "0.10", optional = true }
+# The monitor layout of a compositor that is not Mutter (COSMIC): wl_output and xdg_output.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }

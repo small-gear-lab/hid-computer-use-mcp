@@ -1,0 +1,15 @@
+[Unit]
+Description=Window Locator for COSMIC: tells the programs you have allowed where a window is
+PartOf=cosmic-session.target
+After=cosmic-session.target
+
+[Service]
+# Install the program first: `cargo install --path crates/window-locator-cosmic` puts it in ~/.cargo/bin.
+# It needs the Wayland display of the session (cosmic-session puts WAYLAND_DISPLAY in the user manager's
+# environment) and a cosmic-comp that serves zcosmic_toplevel_info_v1 to programs that are not sandboxed.
+ExecStart=%h/.cargo/bin/window-locator-cosmic
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=cosmic-session.target
