@@ -2,6 +2,7 @@
 //! `input-portal`. The arithmetic and tables (`display`, `keys`, `mapping`, `state`) are tested
 //! anywhere; the D-Bus parts are Linux only and need a GNOME session to try.
 
+pub mod desktop;
 pub mod display;
 pub mod keys;
 pub mod mapping;

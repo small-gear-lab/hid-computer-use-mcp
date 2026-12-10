@@ -235,7 +235,7 @@ fn x11_windows() -> (Vec<X11Window>, Option<u32>) {
 /// taken for desktop pixels, as they are in an X11 session).
 async fn x11_space(root_width: Option<u32>) -> Option<X11Space> {
     let root_width = f64::from(root_width?);
-    let monitors = helper_portal::mutter::monitors().await.ok()?;
+    let monitors = helper_portal::desktop::monitors().await.ok()?;
     let logical = computer_use_core::logical_bounding_rect(&monitors)?;
     if logical.width == 0 || root_width <= 0.0 {
         return None;
@@ -277,7 +277,7 @@ async fn shell_answer(pid: Option<u32>, title: &str) -> Shell {
             y,
             width,
             height,
-        } => match helper_portal::mutter::monitors().await {
+        } => match helper_portal::desktop::monitors().await {
             Ok(monitors) => {
                 match helper_portal::mapping::logical_origin_to_desktop(
                     &monitors, x, y, width, height,
