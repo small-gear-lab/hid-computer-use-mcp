@@ -5,3 +5,6 @@
 //! The decisions (who is allowed, which window is meant) are plain code in `policy`, tested anywhere.
 
 pub mod policy;
+
+#[cfg(target_os = "linux")]
+pub mod protocol;
