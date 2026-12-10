@@ -8,3 +8,5 @@ pub mod policy;
 
 #[cfg(target_os = "linux")]
 pub mod protocol;
+#[cfg(target_os = "linux")]
+pub mod wayland;
