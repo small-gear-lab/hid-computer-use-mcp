@@ -85,6 +85,11 @@ pub struct Toplevels<K: std::hash::Hash + Eq> {
     windows: HashMap<K, Window>,
     /// The order they came in.
     order: Vec<K>,
+    /// The windows the compositor has sent a `state` for. cosmic-comp sends the process (`pid`) and then the
+    /// `state` in the first update of a window, so a window without one has not been told yet: it is not given
+    /// out (a window that was known only by its title, with no process, could be taken for the window of any
+    /// process that has the title).
+    stated: std::collections::HashSet<K>,
 }
 
 impl<K: std::hash::Hash + Eq + Clone> Toplevels<K> {
@@ -93,6 +98,7 @@ impl<K: std::hash::Hash + Eq + Clone> Toplevels<K> {
             next_id: 1,
             windows: HashMap::new(),
             order: Vec::new(),
+            stated: std::collections::HashSet::new(),
         }
     }
 
@@ -120,6 +126,7 @@ impl<K: std::hash::Hash + Eq + Clone> Toplevels<K> {
     pub fn remove(&mut self, key: &K) {
         if self.windows.remove(key).is_some() {
             self.order.retain(|k| k != key);
+            self.stated.remove(key);
         }
     }
 
@@ -135,6 +142,7 @@ impl<K: std::hash::Hash + Eq + Clone> Toplevels<K> {
             // the compositor sends it once per output the window is on, and says the same each time
             Update::Geometry(rect) => w.geometry = Some(rect),
             Update::States(bytes) => {
+                self.stated.insert(key.clone());
                 // whole 32-bit numbers only: a tail that is cut short is not a state
                 let states: Vec<u32> = bytes
                     .as_chunks::<4>()
@@ -148,10 +156,11 @@ impl<K: std::hash::Hash + Eq + Clone> Toplevels<K> {
         }
     }
 
-    /// The windows, in the order they came in.
+    /// The windows the compositor has told about (see `stated`), in the order they came in.
     pub fn snapshot(&self) -> Vec<Window> {
         self.order
             .iter()
+            .filter(|k| self.stated.contains(*k))
             .filter_map(|k| self.windows.get(k).cloned())
             .collect()
     }
@@ -222,13 +231,17 @@ impl Dispatch<wl_output::WlOutput, ()> for App {
 
 impl Dispatch<cosmic_info::ZcosmicToplevelInfoV1, ()> for App {
     fn event(
-        _: &mut Self,
+        app: &mut Self,
         _: &cosmic_info::ZcosmicToplevelInfoV1,
-        _: cosmic_info::Event,
+        event: cosmic_info::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        // the compositor has said everything it had to say about the windows for now
+        if let cosmic_info::Event::Done = event {
+            app.publish();
+        }
     }
 
     // The handles of version 1 (`toplevel`) are made by the compositor, with no foreign handle to tie them to; we
@@ -284,7 +297,10 @@ impl Dispatch<foreign_handle::ExtForeignToplevelHandleV1, ()> for App {
             foreign_handle::Event::Closed => {
                 app.toplevels.remove(&key);
                 handle.destroy();
+                app.publish();
             }
+            // the title and the app_id of the window are complete
+            foreign_handle::Event::Done => app.publish(),
             _ => {}
         }
     }
@@ -341,8 +357,8 @@ pub fn run(shared: Shared, ready: std::sync::mpsc::Sender<()>) -> Result<(), Str
         toplevels: Toplevels::new(),
         shared,
     };
-    // the globals, then what the compositor says about the windows it already has
-    for _ in 0..2 {
+    // the globals; the windows and the handles we ask for; what the compositor says about those handles
+    for _ in 0..4 {
         queue.roundtrip(&mut app).map_err(|e| e.to_string())?;
     }
     if app.list.is_none() || app.info.is_none() {
@@ -357,7 +373,6 @@ pub fn run(shared: Shared, ready: std::sync::mpsc::Sender<()>) -> Result<(), Str
         queue
             .blocking_dispatch(&mut app)
             .map_err(|e| e.to_string())?;
-        app.publish();
     }
 }
 
@@ -377,6 +392,7 @@ mod tests {
         t.update(&"a", Update::Title("A".into()));
         t.update(&"a", Update::AppId("zenity".into()));
         t.update(&"a", Update::Pid(42));
+        t.update(&"a", Update::States(states(&[])));
         t.update(
             &"a",
             Update::Geometry(Rect {
@@ -412,6 +428,7 @@ mod tests {
     fn a_window_has_no_process_and_no_place_until_the_compositor_says() {
         let mut t = Toplevels::new();
         t.add("a");
+        t.update(&"a", Update::States(states(&[])));
         let w = &t.snapshot()[0];
         assert_eq!(w.pid, 0);
         assert_eq!(w.geometry, None);
@@ -435,16 +452,36 @@ mod tests {
     #[test]
     fn windows_keep_their_numbers_and_their_order_and_a_closed_one_goes() {
         let mut t = Toplevels::new();
-        t.add("a");
-        t.add("b");
-        t.add("c");
+        for key in ["a", "b", "c"] {
+            t.add(key);
+            t.update(&key, Update::States(states(&[])));
+        }
         t.remove(&"b");
         t.add("d");
+        t.update(&"d", Update::States(states(&[])));
         let ids: Vec<u64> = t.snapshot().iter().map(|w| w.id).collect();
         assert_eq!(ids, [1, 3, 4], "a number is not used again");
         // adding a handle that is there changes nothing, and an update for one that is gone is ignored
         t.add("a");
         t.update(&"b", Update::Title("gone".into()));
         assert_eq!(t.snapshot().len(), 3);
+    }
+
+    #[test]
+    fn a_window_is_not_given_out_until_the_compositor_has_sent_its_state() {
+        let mut t = Toplevels::new();
+        t.add("a");
+        t.update(&"a", Update::Title("A".into()));
+        assert!(t.snapshot().is_empty(), "known by its title only: not yet");
+        t.update(&"a", Update::Pid(42));
+        assert!(t.snapshot().is_empty(), "nor with its process alone");
+        t.update(&"a", Update::States(states(&[])));
+        assert_eq!(t.snapshot().len(), 1);
+        t.remove(&"a");
+        t.add("a");
+        assert!(
+            t.snapshot().is_empty(),
+            "a handle that is added again starts over"
+        );
     }
 }
