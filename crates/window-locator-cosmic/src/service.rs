@@ -32,6 +32,7 @@ use sha2::{Digest, Sha256};
 use zbus::message::Header;
 use zbus::Connection;
 
+use crate::policy::CONFIG_VERSION;
 use crate::policy::{
     can_list, empty_config, is_allowed, parse_config, pick_window_or_unattributed, Caller, Config,
     Pick,
@@ -77,6 +78,39 @@ pub fn read_config(path: &Path) -> Config {
         Ok(text) => parse_config(&text),
         Err(_) => empty_config(),
     }
+}
+
+/// Whether the text of a configuration file is one that `parse_config` understands (a version 1 file with a list
+/// of entries), as opposed to one it reads as "nobody": writing over the second kind would lose what it holds.
+pub fn config_is_understood(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text).is_ok_and(|v| {
+        v.get("version").and_then(serde_json::Value::as_f64) == Some(f64::from(CONFIG_VERSION))
+            && v.get("allow").is_some_and(serde_json::Value::is_array)
+    })
+}
+
+/// Writes the configuration (the original's `_writeConfig`): the directory is `0700` where it is made, the file
+/// `0600` from the start, and it is replaced in one step so that no reader sees half of it.
+pub fn write_config(path: &Path, config: &Config) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    if let Some(dir) = path.parent() {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+    }
+    let tmp = path.with_extension("json.new");
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    file.write_all(serde_json::to_string_pretty(config)?.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp, path)
 }
 
 /// What tells that a file is the one that was hashed: its size and modification time.
@@ -409,6 +443,40 @@ mod tests {
             "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_written_configuration_is_read_back_and_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("wl-cosmic-config-{}", std::process::id()));
+        let path = dir.join("sub").join("window-locator.json");
+        let caller = Caller {
+            exe: "/home/u/a11y-atspi".into(),
+            sha256: "a".repeat(64),
+        };
+        let config = crate::policy::with_allowed(&empty_config(), &caller, true, true);
+        write_config(&path, &config).unwrap();
+        assert_eq!(read_config(&path), config);
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o600, "the file is private");
+        assert_eq!(
+            mode(path.parent().unwrap()),
+            0o700,
+            "so is the directory made for it"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_version_1_file_with_a_list_is_understood() {
+        assert!(config_is_understood(r#"{"version":1,"allow":[]}"#));
+        assert!(config_is_understood(
+            r#"{"version":1,"allow":[{"exe":"junk"}]}"#
+        ));
+        assert!(!config_is_understood(""));
+        assert!(!config_is_understood("{{{"));
+        assert!(!config_is_understood(r#"{"version":2,"allow":[]}"#));
+        assert!(!config_is_understood(r#"{"version":1,"allow":"all"}"#));
     }
 
     #[test]
