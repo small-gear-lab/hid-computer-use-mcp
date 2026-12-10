@@ -21,9 +21,10 @@ use computer_use_core::{
 };
 use helper_session::Handler;
 
+use crate::desktop::{AnyDesktop, Desktop};
 use crate::keys::{combo_events, keysym, untypeable, BTN_LEFT, BTN_MIDDLE, BTN_RIGHT};
 use crate::mapping::{match_streams, monitor_at, to_stream_position, Stream};
-use crate::{mutter, state};
+use crate::state;
 
 /// How long a button or key stays down, and the gap between clicks of a double click.
 const HOLD: Duration = Duration::from_millis(30);
@@ -38,6 +39,8 @@ struct Active {
 
 pub struct PortalInput {
     runtime: tokio::runtime::Runtime,
+    /// What differs between desktops: where the monitors are read and what the remote input drops.
+    desktop: AnyDesktop,
     token_file: Option<PathBuf>,
     active: Option<Active>,
 }
@@ -49,6 +52,7 @@ fn portal(what: &str, e: impl std::fmt::Display) -> Error {
 impl PortalInput {
     pub fn new() -> std::io::Result<Self> {
         Ok(Self {
+            desktop: AnyDesktop::detect(),
             runtime: tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?,
@@ -113,7 +117,7 @@ impl Handler for PortalInput {
         let token = self.token_file.as_deref().and_then(state::read_token);
         let monitors = self
             .runtime
-            .block_on(mutter::monitors())
+            .block_on(self.desktop.monitors())
             .map_err(Error::Backend)?;
         let token_file = self.token_file.clone();
 
@@ -285,14 +289,17 @@ impl Handler for PortalInput {
     }
 
     fn type_text(&mut self, text: &str) -> Result<()> {
-        // Everything is checked first, so nothing is typed when part of the text cannot be: GNOME drops a keysym
-        // that no key of the layout types, and the call still says ok.
-        if let Some(c) = untypeable(text) {
-            return Err(Error::InvalidArgument(format!(
-                "cannot type {c:?} through the portal: GNOME drops characters that are not on the keyboard layout \
-                 without saying so, so only printable ASCII, Enter and Tab are typed. For Japanese turn the IME on \
-                 (zenkakuhankaku), type the reading in romaji and convert it with henkan and Enter"
-            )));
+        // Everything is checked first, so nothing is typed when part of the text cannot be: the remote input of GNOME
+        // drops a keysym that no key of the layout types, and the call still says ok.
+        if self.desktop.drops_untypeable_keysyms() {
+            if let Some(c) = untypeable(text) {
+                return Err(Error::InvalidArgument(format!(
+                    "cannot type {c:?} through the portal: {} drops characters that are not on the keyboard layout \
+                     without saying so, so only printable ASCII, Enter and Tab are typed. For Japanese turn the IME on \
+                     (zenkakuhankaku), type the reading in romaji and convert it with henkan and Enter",
+                    self.desktop.name()
+                )));
+            }
         }
         for c in text.chars() {
             let sym = keysym(c) as i32;

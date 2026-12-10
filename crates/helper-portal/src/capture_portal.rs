@@ -19,11 +19,13 @@ use computer_use_core::{Capabilities, Error, Monitor, Result};
 use helper_session::Handler;
 use image::{imageops::FilterType, ImageFormat};
 
-use crate::mapping::{picture_layout, picture_rect};
-use crate::mutter;
+use crate::desktop::{AnyDesktop, Desktop};
+use crate::mapping::picture_rect;
 
 pub struct PortalCapture {
     runtime: tokio::runtime::Runtime,
+    /// What differs between desktops: where the monitors are read and how the picture is laid out.
+    desktop: AnyDesktop,
     /// `--screencast`: also keep a ScreenCast stream per monitor and answer from its latest frame.
     screencast: bool,
     #[cfg(feature = "screencast")]
@@ -33,6 +35,7 @@ pub struct PortalCapture {
 impl PortalCapture {
     pub fn new() -> std::io::Result<Self> {
         Ok(Self {
+            desktop: AnyDesktop::detect(),
             runtime: tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?,
@@ -117,7 +120,7 @@ impl Handler for PortalCapture {
 
     fn monitors(&mut self) -> Result<Vec<Monitor>> {
         self.runtime
-            .block_on(mutter::monitors())
+            .block_on(self.desktop.monitors())
             .map_err(Error::Backend)
     }
 
@@ -131,8 +134,10 @@ impl Handler for PortalCapture {
         if let Some(png) = self.png_from_stream(monitor) {
             return Ok(png);
         }
-        let (origin, width, height, factor) =
-            picture_layout(&monitors).expect("at least one monitor");
+        let (origin, width, height, factor) = self
+            .desktop
+            .picture_layout(&monitors)
+            .expect("at least one monitor");
 
         let uri = self.runtime.block_on(async {
             let response = Screenshot::request()
