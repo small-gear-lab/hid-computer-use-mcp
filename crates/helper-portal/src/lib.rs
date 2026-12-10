@@ -6,6 +6,7 @@ pub mod display;
 pub mod keys;
 pub mod mapping;
 pub mod state;
+pub mod wayland_outputs;
 
 #[cfg(target_os = "linux")]
 pub mod capture_portal;

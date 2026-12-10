@@ -1126,6 +1126,8 @@ dependencies = [
  "image",
  "pipewire",
  "tokio",
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]
